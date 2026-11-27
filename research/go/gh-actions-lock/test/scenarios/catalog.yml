@@ -1,0 +1,2254 @@
+# Shared scenario catalog for gh-actions-lock integration tests.
+#
+# Both the Ruby integration harness (test/integration/) and the Go scenario
+# loader (test/scenarios/) consume this file. Each scenario describes:
+#
+#   name:        unique identifier (snake_case)
+#   category:    grouping for matrix display
+#   description: what the scenario validates
+#   needs_token: true if the scenario requires a real GH_TOKEN
+#   needs_stub:  true if the scenario uses a stub HTTP server
+#   tags:        labels for filtering (e.g. "smoke", "security")
+#   flags:       CLI flags passed to the binary
+#   fixtures:    inline workflow/lockfile content (Ruby-side hydrates these)
+#   expect:      expected exit code and output assertions
+#
+# The Ruby harness adds stub server wiring and custom assertions on top of
+# what's declared here. The Go side uses these for table-driven scenario
+# validation and matrix reporting.
+#
+# Scenarios with needs_token: true require a real GH_TOKEN and are
+# skipped gracefully when no token is present.
+
+version: 1
+
+categories:
+  - name: happy_path
+    description: "Normal operation — actions resolve and pin successfully"
+  - name: sso_auth
+    description: "SAML SSO enforcement and authorization flows"
+  - name: api_errors
+    description: "GitHub API error conditions (404, 429, 5xx, timeout)"
+  - name: lockfile
+    description: "Lockfile loading, trust, corruption, and version handling"
+  - name: workflow_parsing
+    description: "Workflow file parsing edge cases"
+  - name: output_modes
+    description: "CLI flag combinations (--json, --no-fix, --verify)"
+  - name: multi_workflow
+    description: "Cross-workflow scenarios and dependency tracking"
+  - name: security
+    description: "Impostor commit, unreachable pin, reachability"
+  - name: narrowing
+    description: "Tag narrowing, --no-narrow, sticky precision, and version-ref nudges"
+  - name: onboarding
+    description: "--no-onboard gating, onboarding-required findings, and CI flag composition"
+  - name: dependabot
+    description: "Dependabot consumer contract — JSON findings shape, exit codes, and category/severity for --no-onboard --no-narrow --no-interactive"
+  - name: cooldown
+    description: "Release-cooldown sourcing from Dependabot config and the fresh-tag freshness nudge"
+
+scenarios:
+  # ╔═════════════════════════════════════════════════════════════════════════╗
+  # ║══════════════════════════════ happy_path ═══════════════════════════════║
+  # ╚═════════════════════════════════════════════════════════════════════════╝
+
+  - name: happy_path
+    category: happy_path
+    description: "Single action resolves and pins successfully"
+    needs_token: true
+    tags: [smoke]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+
+  - name: already_pinned_all_valid
+    category: happy_path
+    description: "Already-pinned v4 workflow re-pins on the verified fast path; sticky precision keeps the v4 dep key (no narrowing)"
+    needs_token: true
+    tags: [smoke]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      lockfile_template: pinned_checkout
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      lockfile_contains: ["'actions/checkout@v4':"]
+      lockfile_comment_excludes: 'actions/checkout@v4\.\d'
+      # v4 is a partial-semver pin: with narrowing on (default), the
+      # version-ref nudge is the single actionable message (pin precisely,
+      # which also earns live re-verification). The summary must NOT add a
+      # competing re-check line, and must not resurrect the old "re-verify
+      # reachability" contradiction.
+      output_contains: ["pinned without a full semver tag", "lock precisely"]
+      output_excludes: ["trusted without a live check", "re-verify reachability"]
+
+  - name: multi_action_happy
+    category: happy_path
+    description: "Multiple actions from different orgs all resolve"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions:
+            - "actions/checkout@v4"
+            - "actions/setup-go@v5"
+            - "actions/cache@v4"
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+
+  - name: composite_action_transitive
+    category: happy_path
+    description: "Action with transitive dependencies (create-github-app-token) resolves correctly"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/create-github-app-token@v1"]
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      lockfile_deps_cover_indirect: true
+
+  # ╔═════════════════════════════════════════════════════════════════════════╗
+  # ║═══════════════════════════════ sso_auth ════════════════════════════════║
+  # ╚═════════════════════════════════════════════════════════════════════════╝
+
+  - name: sso_auth_failure
+    category: sso_auth
+    description: "SSO-gated org returns 403 with X-GitHub-SSO header"
+    needs_stub: true
+    tags: [smoke, stub]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions:
+            - "actions/checkout@v4"
+            - "actions/setup-go@v5"
+            - "actions/cache@v4"
+    expect:
+      exit: 1
+      output_contains:
+        - "could not be resolved"
+        - "actions/checkout"
+        - "actions/setup-go"
+        - "actions/cache"
+        - "SAML enforcement"
+        - "gh auth refresh"
+      output_excludes:
+        - "resolution failed:"
+
+  - name: dependabot_proxy_rest_only
+    category: sso_auth
+    description: "Dependabot proxy context resolves private actions with REST GETs and no GraphQL POST"
+    needs_stub: true
+    tags: [stub]
+    env:
+      GH_ACTIONS_LOCK_DEPENDABOT_PROXY: "1"
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions:
+            - "actions/checkout@v4"
+    expect:
+      exit: 0
+      output_contains:
+        - "actions/checkout"
+      output_excludes:
+        - "Bad credentials"
+
+  - name: sso_dedup
+    category: sso_auth
+    description: "11 actions from same org — SSO reason shown only once"
+    needs_stub: true
+    tags: [stub]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions:
+            - "actions/checkout@v4"
+            - "actions/setup-go@v5"
+            - "actions/cache@v4"
+            - "actions/upload-artifact@v4"
+            - "actions/download-artifact@v4"
+            - "actions/setup-python@v5"
+        deploy.yml:
+          name: Deploy
+          actions:
+            - "actions/download-artifact@v4"
+            - "actions/setup-dotnet@v4"
+            - "actions/setup-node@v4"
+            - "actions/create-github-app-token@v1"
+            - "actions/github-script@v7"
+            - "actions/stale@v9"
+    expect:
+      exit: 1
+      output_contains:
+        - "actions/checkout"
+        - "actions/stale"
+        - "actions/github-script"
+      custom: sso_dedup_count
+
+  - name: sso_no_fix_single_url
+    category: sso_auth
+    description: "--no-fix: SSO fix guidance surfaces even in read-only mode"
+    needs_stub: true
+    tags: [stub]
+    flags: ["--no-fix"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 1
+      output_contains: ["gh auth refresh"]
+
+  - name: mixed_failures
+    category: sso_auth
+    description: "SSO + repo-not-found — different errors not deduped"
+    needs_stub: true
+    tags: [stub]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions:
+            - "actions/checkout@v4"
+            - "octo-org/private-action@v1"
+    expect:
+      exit: 1
+      output_contains:
+        - "could not be resolved"
+        - "actions/checkout"
+        - "octo-org/private-action"
+
+  # ╔═════════════════════════════════════════════════════════════════════════╗
+  # ║══════════════════════════════ api_errors ═══════════════════════════════║
+  # ╚═════════════════════════════════════════════════════════════════════════╝
+
+  - name: api_404_not_found
+    category: api_errors
+    description: "Action repo does not exist — 404 surfaced cleanly"
+    needs_stub: true
+    tags: [stub]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["nonexistent-org/nonexistent-action@v1"]
+    expect:
+      exit: 1
+      output_contains:
+        - "could not be resolved"
+        - "nonexistent-org/nonexistent-action"
+        - "Run log:"
+
+  - name: api_rate_limit_429
+    category: api_errors
+    description: "Rate limit 429 with Retry-After — retries and recovers or fails gracefully"
+    needs_stub: true
+    tags: [stub]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 1
+      output_contains:
+        - "could not be resolved"
+        - "429"
+
+  - name: api_server_error_500
+    category: api_errors
+    description: "Server error 500 — fails gracefully"
+    needs_stub: true
+    tags: [stub]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 1
+      output_contains:
+        - "could not be resolved"
+        - "500"
+
+  - name: api_unauthorized_401
+    category: api_errors
+    description: "Unauthorized 401 — the run stops with one line naming the token (exit 2)"
+    needs_stub: true
+    tags: [stub]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 2
+      output_contains:
+        - "GitHub rejected the token in GH_"
+      output_excludes:
+        - "could not be resolved"
+
+  - name: verify_outage_retryable_blocks
+    category: api_errors
+    description: "--verify during a 5xx outage exits 1 with retryable error findings. Go command tests cover the classification; this covers only the real binary's JSON and exit code."
+    needs_stub: true
+    tags: [stub]
+    flags: ["--verify", "--json=valid,findings"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      lockfile_template: pinned_checkout
+    expect:
+      exit: 1
+      stdout_is_json: true
+      jq:
+        - expr: ".valid"
+          equals: "false"
+        - expr: '[.findings[] | select(.retryable == true and .severity == "error")] | length'
+          greater_than: 0
+        - expr: '[.findings[] | select(.retryable != true)] | length'
+          equals: "0"
+
+  # ╔═════════════════════════════════════════════════════════════════════════╗
+  # ║═══════════════════════════════ lockfile ════════════════════════════════║
+  # ╚═════════════════════════════════════════════════════════════════════════╝
+
+  - name: fresh_first_run
+    category: lockfile
+    description: "No lockfile exists — created on first run"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 0
+      lockfile_exists: true
+      lockfile_deps_cover_direct: true
+
+  - name: prune_deleted_workflow_full_scan
+    category: lockfile
+    description: "github/actions-dispatch#816 — a full-directory fix scan prunes a lockfile entry whose workflow file was deleted, and GCs its orphaned dep"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      lockfile_template: pinned_checkout_plus_deleted
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      output_contains: ["Pruned 1 deleted workflow"]
+      lockfile_contains: ["'actions/checkout@v4':"]
+      lockfile_comment_excludes: "deleted\\.yml|setup-go"
+
+  - name: onboarded_corrupt_recovery
+    category: lockfile
+    description: "Corrupt YAML lockfile in a fix run — never deleted or recreated; fails and points at version control"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      lockfile: "{{{{invalid yaml content not parseable at all}}}}"
+    expect:
+      exit: 2
+      output_contains:
+        - "restore it from version control"
+      output_excludes:
+        - "Delete and recreate"
+        - "unreadable"
+
+  - name: onboarded_future_version
+    category: lockfile
+    description: "Lockfile from future version — refuses with upgrade hint"
+    tags: [stub]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      lockfile_template: future_version
+    expect:
+      exit: 2
+      output_contains:
+        - "upgrade"
+
+  # ╔═════════════════════════════════════════════════════════════════════════╗
+  # ║═══════════════════════════ workflow_parsing ════════════════════════════║
+  # ╚═════════════════════════════════════════════════════════════════════════╝
+
+  - name: no_workflows
+    category: workflow_parsing
+    description: "No workflow files found — graceful error"
+    tags: [smoke, stub]
+    fixtures:
+      workflows: {}
+    expect:
+      exit: 2
+      output_contains:
+        - "no workflow"
+
+  - name: no_workflows_summary
+    category: workflow_parsing
+    description: "No workflows to check — summary says so, not 'All 0 valid'"
+    tags: [stub]
+    fixtures:
+      workflows: {}
+    expect:
+      exit: 2
+      output_excludes: ["All 0"]
+
+  - name: run_only_workflow
+    category: workflow_parsing
+    description: "Workflow with only run: steps (no actions) — RunOnly finding"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          raw: |
+            name: CI
+            on: push
+            jobs:
+              build:
+                runs-on: ubuntu-latest
+                steps:
+                  - run: echo hello
+    expect:
+      exit: 0
+
+  - name: expression_in_uses
+    category: workflow_parsing
+    description: "Expression-based uses: (${{ }}) — illegal in Actions, fails to parse"
+    needs_stub: true
+    tags: [stub]
+    fixtures:
+      workflows:
+        ci.yml:
+          raw: |
+            name: CI
+            on: push
+            jobs:
+              build:
+                runs-on: ubuntu-latest
+                steps:
+                  - uses: ${{ matrix.action }}
+                  - uses: actions/checkout@v4
+    expect:
+      exit: 2
+      output_contains: ["can't contain an expression"]
+
+  - name: docker_uses_warns
+    category: workflow_parsing
+    description: "Real binary warns that a docker:// image pulled by tag is outside lockfile coverage"
+    needs_stub: true
+    tags: [stub]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["docker://alpine:3.18"]
+    expect:
+      exit: 0
+      output_contains:
+        - "container image alpine:3.18 is not pinned by digest"
+
+  - name: composite_local_path_warns
+    category: workflow_parsing
+    description: "Remote composite using ./local-path internally — the composite is locked, the local path is not followed and is reported as a warning"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["nodeselector/actions-test-fixtures/composite-with-local-path@main"]
+    expect:
+      exit: 0
+      output_contains: ["Cannot follow 1 workspace-local action", "./local-helper"]
+
+  - name: composite_local_path_warns_deep
+    category: workflow_parsing
+    description: "Remote composite whose $/ chain runs several levels deep before a leaf uses ./local-path — the warning surfaces transitively"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["nodeselector/actions-test-fixtures/deep-blocked@main"]
+    expect:
+      exit: 0
+      output_contains: ["Cannot follow 1 workspace-local action", "deep-blocked-helper"]
+
+  - name: migrate_local_actions_rewrite
+    category: workflow_parsing
+    description: "--migrate-local-actions never edits action files, so a ./ chain inside the migrated action that reaches a remote action (here two levels down) blocks the run: nothing is written and the error names the action file to change"
+    needs_stub: true
+    tags: [stub]
+    flags: ["--migrate-local-actions"]
+    fixtures:
+      workflows:
+        ci.yml:
+          raw: |
+            name: CI
+            on: push
+            jobs:
+              build:
+                runs-on: ubuntu-latest
+                steps:
+                  - uses: ./my-action
+      files:
+        my-action/action.yml: |
+          name: My Action
+          runs:
+            using: composite
+            steps:
+              - uses: ./helper
+        helper/action.yml: |
+          name: Helper
+          runs:
+            using: composite
+            steps:
+              - uses: ./nested/deep
+        nested/deep/action.yml: |
+          name: Deep
+          runs:
+            using: composite
+            steps:
+              - uses: actions/checkout@v4
+      delete_lockfile: true
+    expect:
+      exit: 1
+      output_contains: ["Change it to $/helper in my-action/action.yml", "Nothing was written"]
+      files_contain:
+        ".github/workflows/ci.yml": ["uses: ./my-action"]
+        "my-action/action.yml": ["uses: ./helper"]
+        "helper/action.yml": ["uses: ./nested/deep"]
+        "nested/deep/action.yml": ["uses: actions/checkout@v4\n"]
+      files_exclude:
+        "my-action/action.yml": ["$/"]
+        "helper/action.yml": ["$/"]
+
+  - name: local_actions_opaque
+    category: workflow_parsing
+    description: "Real binary and lockfile writer: with --ignore-local-actions a fix run locks the remote ref beside a ./ action that uses a remote action, never follows the local action file (its remote dependency is unknown to the stub) and rewrites neither file. Blocking without the flag is covered by Go command tests"
+    needs_stub: true
+    tags: [stub]
+    flags: ["--ignore-local-actions"]
+    fixtures:
+      workflows:
+        ci.yml:
+          raw: |
+            name: CI
+            on: push
+            jobs:
+              build:
+                runs-on: ubuntu-latest
+                steps:
+                  - uses: ./my-action
+                  - uses: actions/checkout@v4
+      files:
+        my-action/action.yml: |
+          name: My Action
+          runs:
+            using: composite
+            steps:
+              - uses: octo/not-in-stub@v1
+      delete_lockfile: true
+    expect:
+      exit: 0
+      output_contains: ["Cannot follow 1 workspace-local action", "./my-action"]
+      lockfile_contains: ["'actions/checkout@v4.2.2':"]
+      lockfile_excludes: ["octo/not-in-stub", "my-action"]
+      files_contain:
+        ".github/workflows/ci.yml": ["uses: ./my-action"]
+        "my-action/action.yml": ["uses: octo/not-in-stub@v1"]
+      files_exclude:
+        ".github/workflows/ci.yml": ["$/"]
+
+  - name: sub_path_action
+    category: workflow_parsing
+    description: "Sub-path action (actions/cache/restore@v4) handled"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions:
+            - "actions/cache/restore@v4"
+            - "actions/cache/save@v4"
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+
+  - name: duplicate_action_refs
+    category: workflow_parsing
+    description: "Same action used twice in workflow — deduplicated"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          raw: |
+            name: CI
+            on: push
+            jobs:
+              build:
+                runs-on: ubuntu-latest
+                steps:
+                  - uses: actions/checkout@v4
+                  - run: make build
+                  - uses: actions/checkout@v4
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+
+  # ╔═════════════════════════════════════════════════════════════════════════╗
+  # ║═════════════════════════════ output_modes ══════════════════════════════║
+  # ╚═════════════════════════════════════════════════════════════════════════╝
+
+  - name: no_fix_mode
+    category: output_modes
+    description: "--no-fix reports findings without writing — exits 1 when unpinned deps exist"
+    needs_token: true
+    flags: ["--no-fix"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 1
+
+  - name: json_output_valid
+    category: output_modes
+    description: "--json=valid produces well-formed JSON on stdout"
+    needs_token: true
+    flags: ["--no-fix", "--json=valid"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 1
+      stdout_is_json: true
+
+  - name: json_output_findings
+    category: output_modes
+    description: "--json=findings includes findings array"
+    needs_stub: true
+    tags: [stub]
+    flags: ["--no-fix", "--json=findings"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 1
+      stdout_is_json: true
+      stdout_contains: ["findings"]
+
+  - name: no_fix_json_combined
+    category: output_modes
+    description: "--no-fix --json combined produces JSON without modifying disk"
+    needs_stub: true
+    tags: [stub]
+    flags: ["--no-fix", "--json"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 1
+      stdout_is_json: true
+
+  - name: verify_fresh_unpinned
+    category: output_modes
+    description: "--verify with unpinned deps — exits 1, read-only (equivalent to --no-fix)"
+    needs_token: true
+    flags: ["--verify"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 1
+      output_contains: ["Re-run without --verify"]
+
+  - name: verify_pinned_stub
+    category: output_modes
+    description: "Real-binary --verify succeeds with reachable pins and available locked manifests"
+    needs_stub: true
+    tags: [stub]
+    flags: ["--verify"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      lockfile_template: pinned_checkout
+    expect:
+      exit: 0
+
+  - name: verify_exact_tag_behind_blocks
+    category: output_modes
+    description: "Real-binary --verify --json exits 1 with tag-commit-mismatch for an exact tag locked at an older commit in its history; Go command tests cover the rule, this covers only the real binary and JSON emitter"
+    needs_stub: true
+    tags: [stub]
+    flags: ["--verify", "--json=valid,findings"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4.2.2"]
+      lockfile_template: pinned_checkout_exact_behind
+    expect:
+      exit: 1
+      stdout_is_json: true
+      jq:
+        - expr: '.valid'
+          equals: "false"
+        - expr: '.findings[] | select(.category == "tag-commit-mismatch") | .severity'
+          equals: "error"
+
+  - name: verify_json_combined
+    category: output_modes
+    description: "--verify --json produces JSON output"
+    needs_stub: true
+    tags: [stub]
+    flags: ["--verify", "--json=valid,findings"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      lockfile_template: pinned_checkout
+    expect:
+      exit: 0
+      stdout_is_json: true
+
+  - name: verify_local_all_covered
+    category: output_modes
+    description: "--verify-local with all refs covered — exits 0"
+    needs_stub: false
+    flags: ["--verify-local"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      lockfile_template: pinned_checkout
+    expect:
+      exit: 0
+      output_contains: ["complete lockfile coverage"]
+
+  - name: verify_local_missing_pin
+    category: output_modes
+    description: "--verify-local with uncovered ref — exits 1, reports not-pinned"
+    needs_stub: false
+    flags: ["--verify-local"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4", "actions/setup-go@v5"]
+      lockfile_template: pinned_checkout
+    expect:
+      exit: 1
+      output_contains: ["not-pinned"]
+
+  - name: verify_local_json
+    category: output_modes
+    description: "--verify-local --json produces structured output without network"
+    needs_stub: false
+    flags: ["--verify-local", "--json=valid,findings"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      lockfile_template: pinned_checkout
+    expect:
+      exit: 0
+      stdout_is_json: true
+
+  - name: verify_local_offline_unauthed
+    category: output_modes
+    description: "--verify-local succeeds with no token and GH_HOST pointed at a refused address — proves the offline path never touches the network or auth"
+    needs_stub: false
+    flags: ["--verify-local"]
+    env:
+      # Any network call is a connection refused; stored github.com auth does
+      # not apply to this host either, so the run is effectively unauthed.
+      GH_HOST: "127.0.0.1:1"
+      # Strip ambient tokens so nothing is authed.
+      GH_TOKEN:
+      GITHUB_TOKEN:
+      GH_ENTERPRISE_TOKEN:
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      lockfile_template: pinned_checkout
+    expect:
+      exit: 0
+      output_contains: ["complete lockfile coverage"]
+
+  - name: verify_conflict_verify_local
+    category: output_modes
+    description: "--verify and --verify-local are mutually exclusive — errors before any work"
+    needs_stub: false
+    flags: ["--verify", "--verify-local"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 1
+      output_contains: ["mutually exclusive"]
+
+  - name: verify_local_conflict_relock
+    category: output_modes
+    description: "--verify-local --relock is rejected — verify-local is offline"
+    needs_stub: false
+    flags: ["--verify-local", "--relock"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 1
+      output_contains: ["offline"]
+
+  # ╔═════════════════════════════════════════════════════════════════════════╗
+  # ║════════════════════════════ multi_workflow ═════════════════════════════║
+  # ╚═════════════════════════════════════════════════════════════════════════╝
+
+  - name: shared_action_across_workflows
+    category: multi_workflow
+    description: "Same action in multiple workflows — resolved once, tracked per-workflow"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4", "actions/setup-go@v5"]
+        deploy.yml:
+          name: Deploy
+          actions: ["actions/checkout@v4", "actions/setup-node@v4"]
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+
+  - name: many_workflows
+    category: multi_workflow
+    description: "5 workflows with overlapping actions"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4", "actions/setup-go@v5"]
+        test.yml:
+          name: Test
+          actions: ["actions/checkout@v4", "actions/cache@v4"]
+        lint.yml:
+          name: Lint
+          actions: ["actions/checkout@v4", "actions/setup-node@v4"]
+        deploy.yml:
+          name: Deploy
+          actions: ["actions/checkout@v4", "actions/upload-artifact@v4"]
+        release.yml:
+          name: Release
+          actions: ["actions/checkout@v4", "actions/create-release@v1"]
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+
+  - name: transitive_closure_cross_repo
+    category: multi_workflow
+    description: "Composite actions produce full transitive closure in lockfile — cross-repo deps and uses: chains preserved even when a shared dep appears in multiple workflows"
+    needs_token: true
+    tags: [real_repo]
+    live_repo: nodeselector/actions-test-fixtures
+    flags: [".github/workflows/happy-path.yml", ".github/workflows/deep-self-ref.yml", ".github/workflows/reusable-build.yml"]
+    fixtures:
+      delete_lockfile: true
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      lockfile_deps_cover_indirect: true
+      lockfile_contains:
+        - "nodeselector/actions-test-fixtures-b@main"
+        - "uses:"
+      output_contains:
+        - "transitive"
+
+  - name: self_repository_deep_transitive
+    category: multi_workflow
+    description: "Remote composite whose internals chain `$/` self repository references three levels deep — the tool fetches the tarball, walks the `$/` chain, and pins the cross-repo transitive closure (actions-test-fixtures-b) reached through it"
+    needs_token: true
+    tags: [real_repo]
+    live_repo: nodeselector/actions-test-fixtures
+    flags: [".github/workflows/deep-self-ref.yml"]
+    fixtures:
+      delete_lockfile: true
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      lockfile_deps_cover_indirect: true
+      lockfile_contains:
+        - "'.github/workflows/deep-self-ref.yml':"
+        - "nodeselector/actions-test-fixtures-b@main"
+
+  # ╔═════════════════════════════════════════════════════════════════════════╗
+  # ║═══════════════════════════════ security ════════════════════════════════║
+  # ╚═════════════════════════════════════════════════════════════════════════╝
+
+  - name: unresolved_uses_error_icon
+    category: security
+    description: "Unresolved actions use error severity, not warning"
+    needs_stub: true
+    tags: [stub]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 1
+      output_contains: ["could not be resolved"]
+
+  - name: prefix_stripping
+    category: security
+    description: "Error reason prefix stripped — no 'resolution failed:' in output"
+    needs_stub: true
+    tags: [stub]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 1
+      output_excludes: ["resolution failed:"]
+      output_contains: ["SAML enforcement"]
+
+  # ╔═════════════════════════════════════════════════════════════════════════╗
+  # ║═══════════════════════════════ narrowing ═══════════════════════════════║
+  # ╚═════════════════════════════════════════════════════════════════════════╝
+
+  - name: fresh_v4_narrows_to_full
+    category: narrowing
+    description: "Default: v4 tag narrows to full semver (e.g. v4.2.1)"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      lockfile_comment_matches: 'v4\.\d+\.\d+'
+
+  - name: fresh_full_tag_unchanged
+    category: narrowing
+    description: "Full semver v4.2.0 is already precise — no narrowing"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4.2.0"]
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      lockfile_comment_matches: 'v4\.2\.0'
+
+  - name: fresh_branch_ref_not_narrowed
+    category: narrowing
+    description: "Branch ref (main) on public action is NOT narrowed — non-version refs are intentional"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@main"]
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      lockfile_contains:
+        - "'actions/checkout@main'"
+
+  - name: fresh_branch_ref_no_narrow
+    category: narrowing
+    description: "--no-narrow: branch ref (main) stays as main"
+    needs_token: true
+    flags: ["--no-narrow"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@main"]
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      lockfile_comment_matches: 'main'
+
+  - name: onboarded_branch_ref_not_narrowed
+    category: narrowing
+    description: "Already-pinned dep at @main is NOT narrowed — non-version refs are intentional choices"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@main"]
+      lockfile_template: pinned_checkout_main
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      lockfile_contains:
+        - "'actions/checkout@main'"
+
+  - name: local_action_only
+    category: workflow_parsing
+    description: "Workflow with only local path actions (no remote refs) — reported as warnings, exits cleanly"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          raw: |
+            name: CI
+            on: push
+            jobs:
+              build:
+                runs-on: ubuntu-latest
+                steps:
+                  - uses: ./.github/actions/my-action
+                  - uses: ./.github/actions/other-action
+    expect:
+      exit: 0
+
+  - name: self_hosted_runner_pinned
+    category: workflow_parsing
+    description: "Workflow with self-hosted runner label — pinned normally"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          raw: |
+            name: CI
+            on: push
+            jobs:
+              build:
+                runs-on: [self-hosted, linux]
+                steps:
+                  - uses: actions/checkout@v4
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+
+  - name: self_hosted_runner_onboarded_valid
+    category: workflow_parsing
+    description: "Already-onboarded workflow with self-hosted runner — still valid"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          raw: |
+            name: CI
+            on: push
+            jobs:
+              build:
+                runs-on: [self-hosted, linux]
+                steps:
+                  - uses: actions/checkout@v4
+      lockfile_template: pinned_checkout
+    expect:
+      exit: 0
+
+  - name: custom_runner_label_pinned
+    category: workflow_parsing
+    description: "Workflow with custom runner label — pinned normally"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          raw: |
+            name: CI
+            on: push
+            jobs:
+              build:
+                runs-on: my-custom-runner
+                steps:
+                  - uses: actions/checkout@v4
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+
+  - name: runner_group_pinned
+    category: workflow_parsing
+    description: "Workflow with runner group — pinned normally"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          raw: |
+            name: CI
+            on: push
+            jobs:
+              build:
+                runs-on:
+                  group: my-runner-group
+                  labels: [linux]
+                steps:
+                  - uses: actions/checkout@v4
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+
+  - name: expression_runner_pinned
+    category: workflow_parsing
+    description: "Workflow with expression in runs-on — pinned normally"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          raw: |
+            name: CI
+            on: push
+            jobs:
+              test:
+                runs-on: ${{ matrix.os }}
+                strategy:
+                  matrix:
+                    os: [ubuntu-latest, windows-latest]
+                steps:
+                  - uses: actions/checkout@v4
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+
+  - name: expression_runner_allow_all_noop
+    category: workflow_parsing
+    description: "--allow-all-runners is a no-op but still pins normally"
+    needs_token: true
+    flags: ["--allow-all-runners"]
+    fixtures:
+      workflows:
+        ci.yml:
+          raw: |
+            name: CI
+            on: push
+            jobs:
+              test:
+                runs-on: ${{ matrix.os }}
+                strategy:
+                  matrix:
+                    os: [ubuntu-latest, windows-latest]
+                steps:
+                  - uses: actions/checkout@v4
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+
+  - name: local_action_warning_names_workflow
+    category: workflow_parsing
+    description: "Local action warning names the affected workflow file"
+    needs_token: true
+    fixtures:
+      workflows:
+        deploy.yml:
+          raw: |
+            name: Deploy
+            on: push
+            jobs:
+              deploy:
+                runs-on: ubuntu-latest
+                steps:
+                  - uses: ./.github/actions/setup
+                  - uses: actions/checkout@v4
+    expect:
+      exit: 0
+      output_contains: [".github/workflows/deploy.yml"]
+
+  - name: self_repository_action_valid
+    category: workflow_parsing
+    description: "Bare $/ self repository reference at step level is inherently pinned — offline verify passes with an empty workflow entry, no pins required"
+    needs_token: false
+    needs_stub: false
+    tags: [stub]
+    flags: ["--verify-local"]
+    fixtures:
+      workflows:
+        ci.yml:
+          raw: |
+            name: CI
+            on: push
+            jobs:
+              build:
+                runs-on: ubuntu-latest
+                steps:
+                  - uses: $/.github/actions/my-action
+      lockfile: |
+        version: 'v0.0.3'
+        workflows:
+          '.github/workflows/ci.yml': []
+      files:
+        .github/actions/my-action/action.yml: |
+          name: Local action
+          runs:
+            using: node20
+            main: index.js
+    expect:
+      exit: 0
+      output_contains: ["complete lockfile coverage"]
+
+  - name: self_repository_reusable_workflow_valid
+    category: workflow_parsing
+    description: "$/ self repository reference at reusable-workflow call level (jobs.<id>.uses) is inherently pinned — offline verify passes with an empty workflow entry"
+    needs_token: false
+    needs_stub: false
+    tags: [stub]
+    flags: ["--verify-local"]
+    fixtures:
+      workflows:
+        ci.yml:
+          raw: |
+            name: CI
+            on: push
+            jobs:
+              call:
+                uses: $/.github/workflows/reusable.yml
+      lockfile: |
+        version: 'v0.0.3'
+        workflows:
+          '.github/workflows/ci.yml': []
+    expect:
+      exit: 0
+      output_contains: ["complete lockfile coverage"]
+
+  - name: self_repository_action_missing
+    category: workflow_parsing
+    description: "A missing in-repo $/ action is an unfixable invalid self repository ref, not a fixable not-pinned dependency."
+    needs_token: false
+    needs_stub: false
+    tags: [stub]
+    flags: ["--verify-local"]
+    fixtures:
+      workflows:
+        ci.yml:
+          raw: |
+            name: CI
+            on: push
+            jobs:
+              build:
+                runs-on: ubuntu-latest
+                steps:
+                  - uses: $/actions/missing
+    expect:
+      exit: 1
+      output_contains: ["can't inspect self repository action", "invalid-self-repository-ref"]
+
+  - name: self_repository_ref_rejected
+    category: workflow_parsing
+    description: "$/…@ref is rejected — a self repository reference always resolves to the running commit, so an explicit @ref is invalid."
+    needs_token: false
+    needs_stub: false
+    tags: [stub]
+    flags: ["--verify-local"]
+    fixtures:
+      workflows:
+        ci.yml:
+          raw: |
+            name: CI
+            on: push
+            jobs:
+              build:
+                runs-on: ubuntu-latest
+                steps:
+                  - uses: $/actions/foo@v1
+    expect:
+      exit: 1
+      output_contains: ["must not carry an @ref", "invalid-self-repository-ref"]
+
+  - name: self_repository_nested_ref_rejected
+    category: workflow_parsing
+    description: "A $/…@ref nested inside an in-repo composite is rejected during local closure discovery, before any network resolution."
+    needs_token: false
+    needs_stub: false
+    tags: [stub]
+    flags: ["--verify-local"]
+    fixtures:
+      workflows:
+        ci.yml:
+          raw: |
+            name: CI
+            on: push
+            jobs:
+              build:
+                runs-on: ubuntu-latest
+                steps:
+                  - uses: $/actions/root
+      files:
+        actions/root/action.yml: |
+          name: Root
+          runs:
+            using: composite
+            steps:
+              - uses: $/actions/child@v1
+    expect:
+      exit: 1
+      output_contains: ["must not carry an @ref", "invalid-self-repository-ref"]
+
+  - name: self_repository_shared_dependency
+    category: workflow_parsing
+    description: "A remote ref shared by workflow YAML and a local $/ action is locked as written in both and neither file is rewritten, so source and lockfile stay in sync"
+    needs_stub: true
+    tags: [stub]
+    fixtures:
+      workflows:
+        ci.yml:
+          raw: |
+            name: CI
+            on: push
+            jobs:
+              build:
+                runs-on: ubuntu-latest
+                steps:
+                  - uses: $/actions/shared
+                  - uses: actions/checkout@v4
+      files:
+        actions/shared/action.yml: |
+          name: Shared
+          runs:
+            using: composite
+            steps:
+              - uses: actions/checkout@v4
+      delete_lockfile: true
+    expect:
+      exit: 0
+      lockfile_contains: ["'actions/checkout@v4':"]
+      lockfile_excludes: ["'actions/checkout@v4.2.2':", "$/"]
+      files_contain:
+        ".github/workflows/ci.yml": ["uses: $/actions/shared", "uses: actions/checkout@v4\n"]
+        "actions/shared/action.yml": ["uses: actions/checkout@v4\n"]
+
+  - name: fresh_no_narrow_keeps_major
+    category: narrowing
+    description: "--no-narrow: splat ref v4 stays v4 in lockfile (not narrowed to v4.x.y)"
+    needs_token: true
+    flags: ["--no-narrow"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      lockfile_comment_excludes: 'v4\.\d+\.\d+'
+
+  - name: fresh_no_narrow_full_tag
+    category: narrowing
+    description: "--no-narrow: full semver v4.2.0 passes through unchanged (already precise)"
+    needs_token: true
+    flags: ["--no-narrow"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4.2.0"]
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      lockfile_comment_matches: 'v4\.2\.0'
+
+  - name: fresh_no_narrow_keeps_bare_sha
+    category: narrowing
+    description: "--no-narrow: bare commit SHA stays as-is (not narrowed to a tag)"
+    needs_token: true
+    flags: ["--no-narrow"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@d632683dd7b4114ad314bca15554477dd762a938"]
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      lockfile_contains:
+        - "actions/checkout@d632683dd7b4114ad314bca15554477dd762a938"
+
+  - name: onboarded_sticky_imprecise
+    category: narrowing
+    description: "Lockfile has splat ref v4 from prior --no-narrow run — re-pin without --no-narrow still keeps v4 (sticky precision)"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      lockfile_template: pinned_checkout_v4_imprecise
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      lockfile_comment_excludes: 'v4\.\d+\.\d+'
+
+  - name: onboarded_full_tag_unchanged
+    category: narrowing
+    description: "Workflow and lockfile both say v4.2.0 — re-run is a no-op, full semver precision is preserved"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4.2.0"]
+      lockfile_template: pinned_checkout_full
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      lockfile_comment_matches: 'v4\.2\.0'
+
+  - name: onboarded_no_narrow_keeps_major
+    category: narrowing
+    description: "--no-narrow on onboarded workflow — splat ref v4 stays v4 in lockfile, semver nudge suppressed"
+    needs_token: true
+    flags: ["--no-narrow"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      lockfile_template: pinned_checkout
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      lockfile_comment_excludes: 'v4\.\d+\.\d+'
+      output_excludes: ["pinned without a full semver tag"]
+
+  - name: fresh_no_narrow_nudge_suppressed
+    category: narrowing
+    description: "--no-narrow: version-ref nudge is suppressed"
+    needs_token: true
+    flags: ["--no-narrow"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      output_excludes: ["Consider using full semver"]
+
+  - name: fresh_no_fix_no_narrow_json_version_ref
+    category: narrowing
+    description: "--no-fix --no-narrow --json=findings: reports not-pinned finding, no version-ref noise"
+    needs_token: true
+    flags: ["--no-narrow", "--no-fix", "--json=findings"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 1
+      stdout_is_json: true
+      stdout_excludes: ["version-ref"]
+      jq:
+        - expr: '.findings | length'
+          equals: 1
+        - expr: '.findings[0].category'
+          equals: 'not-pinned'
+        - expr: '.findings[0].dependency'
+          contains: 'actions/checkout'
+
+  - name: transitive_ref_preserved
+    category: narrowing
+    description: "Transitive dep keeps the composite's declared ref (v1) — not narrowed, no version-ref nudge, and bare-SHA refs get a discovered tag in the ref field"
+    needs_token: true
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["cli/gh-extension-precompile@v2.1.0"]
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      lockfile_deps_cover_indirect: true
+      lockfile_contains:
+        - "'actions/attest-build-provenance@v1':"
+        - "ref: 'v1'"
+      lockfile_comment_excludes: 'actions/attest-build-provenance@v1\.\d+\.\d+'
+      output_excludes: ["pinned without a full semver tag"]
+
+  # ╔═════════════════════════════════════════════════════════════════════════╗
+  # ║══════════════════════════════ onboarding ═══════════════════════════════║
+  # ╚═════════════════════════════════════════════════════════════════════════╝
+
+  - name: fresh_no_onboard_refused
+    category: onboarding
+    description: "--no-onboard: new (not-yet-tracked) workflow refused — exit 0 (non-blocking skip)"
+    needs_token: true
+    flags: ["--no-onboard"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 0
+      output_contains: ["onboarding-required"]
+
+  - name: onboarded_no_onboard_repin
+    category: onboarding
+    description: "--no-onboard: already-tracked workflow re-pins normally, keeping sticky v4 precision"
+    needs_token: true
+    flags: ["--no-onboard"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      lockfile_template: pinned_checkout
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      lockfile_contains: ["'actions/checkout@v4':"]
+      lockfile_comment_excludes: 'actions/checkout@v4\.\d'
+
+  - name: onboarded_no_onboard_mixed
+    category: onboarding
+    description: "--no-onboard: mix of tracked and untracked — tracked re-pinned (sticky v4), untracked refused"
+    needs_token: true
+    flags: ["--no-onboard"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+        deploy.yml:
+          name: Deploy
+          actions: ["actions/setup-node@v4"]
+      lockfile_template: pinned_checkout
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      lockfile_contains: ["'actions/checkout@v4':"]
+      lockfile_comment_excludes: 'actions/checkout@v4\.\d'
+
+  - name: fresh_no_fix_no_onboard_json_findings
+    category: onboarding
+    description: "--no-onboard --json=findings: refused entries appear as onboarding-required"
+    needs_token: true
+    flags: ["--no-onboard", "--no-fix", "--json=findings"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 0
+      stdout_is_json: true
+      stdout_contains: ["onboarding-required"]
+
+  - name: fresh_no_onboard_caution
+    category: onboarding
+    description: "--no-onboard: terminal shows caution about skipped entries"
+    needs_token: true
+    flags: ["--no-onboard"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 0
+      output_contains: ["onboarding-required", "skipped"]
+
+  - name: onboarded_no_narrow_no_onboard_combined
+    category: onboarding
+    description: "--no-onboard --no-narrow: both flags compose — tracked re-pins at imprecise ref"
+    needs_token: true
+    flags: ["--no-onboard", "--no-narrow"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      lockfile_template: pinned_checkout_v4_imprecise
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+
+  - name: fresh_no_interactive_no_onboard_ci
+    category: onboarding
+    description: "--no-onboard --no-interactive: CI-safe flags, no prompts"
+    needs_token: true
+    flags: ["--no-onboard", "--no-interactive"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 0
+
+  - name: composite_local_path_does_not_block_other_workflows
+    category: multi_workflow
+    description: "A remote composite's ./ use is a warning, not a blocker: every workflow is pinned and written. The blocking path is covered by Go command tests"
+    needs_token: true
+    fixtures:
+      workflows:
+        withlocal.yml:
+          name: WithLocal
+          actions:
+            - "nodeselector/actions-test-fixtures/composite-with-local-path@main"
+            - "nodeselector/actions-test-fixtures/simple-node@tampered"
+        main.yml:
+          name: Main
+          actions: ["nodeselector/actions-test-fixtures/simple-node@main"]
+        updated.yml:
+          name: Updated
+          actions: ["nodeselector/actions-test-fixtures/simple-node@updated"]
+        v1.yml:
+          name: V1
+          actions: ["nodeselector/actions-test-fixtures/simple-node@v1"]
+    expect:
+      exit: 0
+      output_contains:
+        - "./local-helper"
+        - "across 4 workflows"
+      output_excludes:
+        - "Nothing was written"
+      lockfile_contains:
+        - "nodeselector/actions-test-fixtures@main"
+
+  # ═══════════════════════════════════════════════════════════════════════
+  # CATEGORY: lockfile (additional scenarios)
+  # ═══════════════════════════════════════════════════════════════════════
+
+  - name: onboarded_no_fix_corrupt
+    category: lockfile
+    description: "Corrupt lockfile with --no-fix — fails, no recovery attempted"
+    needs_token: true
+    flags: ["--no-fix"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      lockfile: "{{{{invalid yaml content not parseable at all}}}}"
+    expect:
+      exit: 2
+      output_contains:
+        - ".github/workflows/actions.lock:"
+        - "restore it from version control"
+
+  - name: onboarded_no_interactive_corrupt
+    category: lockfile
+    description: "Corrupt lockfile with --no-interactive — fails without prompt"
+    needs_token: true
+    flags: ["--no-interactive"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      lockfile: "{{{{invalid yaml content not parseable at all}}}}"
+    expect:
+      exit: 2
+      output_contains:
+        - ".github/workflows/actions.lock:"
+        - "restore it from version control"
+
+  # ╔═════════════════════════════════════════════════════════════════════════╗
+  # ║══════════════════════════════ dependabot ═══════════════════════════════║
+  # ╚═════════════════════════════════════════════════════════════════════════╝
+  # These scenarios test the contract surface consumed by dependabot-core's
+  # CliEngine (cli_engine.rb). Every scenario runs with the dependabot flag
+  # set: --no-onboard --no-narrow --no-interactive --json=valid,findings,workflows
+  #
+  # The jq assertions verify the JSON shape that dependabot-core's
+  # FindingMapper relies on. Changes here must be coordinated with
+  # dependabot/dependabot-core github_actions ecosystem.
+
+  - name: dbot_onboarded_clean
+    category: dependabot
+    description: "All pinned, no findings — exit 0, valid true, empty findings"
+    needs_token: true
+    flags: ["--no-onboard", "--no-narrow", "--no-interactive", "--json=valid,findings,workflows"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      lockfile_template: pinned_checkout
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      stdout_is_json: true
+      jq:
+        - expr: ".valid"
+          equals: "true"
+        - expr: ".findings | length"
+          equals: "0"
+        - expr: ".workflows | length"
+          equals: "1"
+        - expr: ".workflows[0].path"
+          contains: "ci.yml"
+        - expr: ".workflows[0].valid"
+          equals: "true"
+
+      golden_json:
+        cli_version: (devel)
+        findings: []
+        lockfile_version: v0.0.3
+        valid: true
+        workflows:
+          - dependencies:
+              - direct: true
+                hash_algo: sha1
+                nwo: actions/checkout
+                ref: v4
+                sha: 11bd71901bbe5b1630ceea73d27597364c9af683
+            findings: []
+            path: .github/workflows/ci.yml
+            valid: true
+  - name: dbot_fresh_refused
+    category: dependabot
+    description: "Fresh repo with --no-onboard — exit 0, onboarding-required/info finding (non-blocking skip)"
+    needs_token: true
+    flags: ["--no-onboard", "--no-narrow", "--no-interactive", "--json=valid,findings,workflows"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 0
+      stdout_is_json: true
+      jq:
+        - expr: ".valid"
+          equals: "true"
+        - expr: ".findings | length"
+          greater_than: 0
+        - expr: ".findings[0].category"
+          equals: "onboarding-required"
+        - expr: ".findings[0].severity"
+          equals: "info"
+        - expr: ".findings[0].workflow"
+          contains: "ci.yml"
+
+      golden_json:
+        cli_version: (devel)
+        findings:
+          - category: onboarding-required
+            confidence: high
+            dependency: actions/checkout@v4
+            detail: actions/checkout@v4 has no lockfile entry; --no-onboard refuses to add new workflows or actions
+            doc_url: "https://github.com/github/gh-actions-lock/blob/main/docs/troubleshooting.md#onboarding-required"
+            remediation: onboard it first with `gh actions-lock` (without --no-onboard)
+            severity: info
+            workflow: .github/workflows/ci.yml
+        lockfile_version: v0.0.3
+        valid: true
+        workflows:
+          - findings:
+              - category: onboarding-required
+                confidence: high
+                dependency: actions/checkout@v4
+                detail: actions/checkout@v4 has no lockfile entry; --no-onboard refuses to add new workflows or actions
+                doc_url: "https://github.com/github/gh-actions-lock/blob/main/docs/troubleshooting.md#onboarding-required"
+                remediation: onboard it first with `gh actions-lock` (without --no-onboard)
+                severity: info
+                workflow: .github/workflows/ci.yml
+            path: .github/workflows/ci.yml
+            valid: true
+  - name: dbot_not_pinned
+    category: dependabot
+    description: "Onboarded workflow with new action — onboarding-required under --no-onboard"
+    needs_token: true
+    flags: ["--no-onboard", "--no-narrow", "--no-interactive", "--no-fix", "--json=valid,findings,workflows"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4", "actions/setup-node@v4"]
+      lockfile_template: pinned_checkout
+    expect:
+      exit: 0
+      stdout_is_json: true
+      jq:
+        - expr: ".valid"
+          equals: "true"
+        - expr: '.findings[] | select(.category == "onboarding-required") | .severity'
+          equals: "info"
+        - expr: '.findings[] | select(.category == "onboarding-required") | .dependency'
+          contains: "actions/setup-node"
+
+      golden_json:
+        cli_version: (devel)
+        findings:
+          - category: onboarding-required
+            confidence: high
+            dependency: actions/setup-node@v4
+            detail: actions/setup-node@v4 has no lockfile entry; --no-onboard refuses to add new workflows or actions
+            doc_url: "https://github.com/github/gh-actions-lock/blob/main/docs/troubleshooting.md#onboarding-required"
+            remediation: onboard it first with `gh actions-lock` (without --no-onboard)
+            severity: info
+            workflow: .github/workflows/ci.yml
+        lockfile_version: v0.0.3
+        valid: true
+        workflows:
+          - dependencies:
+              - direct: true
+                hash_algo: sha1
+                nwo: actions/checkout
+                ref: v4
+                sha: 11bd71901bbe5b1630ceea73d27597364c9af683
+            findings:
+              - category: onboarding-required
+                confidence: high
+                dependency: actions/setup-node@v4
+                detail: actions/setup-node@v4 has no lockfile entry; --no-onboard refuses to add new workflows or actions
+                doc_url: "https://github.com/github/gh-actions-lock/blob/main/docs/troubleshooting.md#onboarding-required"
+                remediation: onboard it first with `gh actions-lock` (without --no-onboard)
+                severity: info
+                workflow: .github/workflows/ci.yml
+            path: .github/workflows/ci.yml
+            valid: true
+  - name: dbot_corrupt_lockfile_ci
+    category: dependabot
+    description: "Corrupt lockfile with --no-interactive — exit 2, engine error"
+    needs_token: true
+    flags: ["--no-onboard", "--no-narrow", "--no-interactive", "--json=valid,findings"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      lockfile: "{{{{invalid yaml content not parseable at all}}}}"
+    expect:
+      exit: 2
+      output_contains:
+        - ".github/workflows/actions.lock:"
+        - "restore it from version control"
+
+  - name: dbot_multi_workflow
+    category: dependabot
+    description: "Multiple workflows — per-workflow findings in JSON"
+    needs_token: true
+    flags: ["--no-onboard", "--no-narrow", "--no-interactive", "--no-fix", "--json=valid,findings,workflows"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+        deploy.yml:
+          name: Deploy
+          actions: ["actions/checkout@v4", "actions/setup-node@v4"]
+      lockfile_template: pinned_checkout
+    expect:
+      exit: 0
+      stdout_is_json: true
+      jq:
+        - expr: ".workflows | length"
+          equals: "2"
+        - expr: '.workflows[] | select(.path | contains("deploy")) | .valid'
+          equals: "true"
+
+      golden_json:
+        cli_version: (devel)
+        findings:
+          - category: onboarding-required
+            confidence: high
+            dependency: actions/checkout@v4
+            detail: actions/checkout@v4 has no lockfile entry; --no-onboard refuses to add new workflows or actions
+            doc_url: "https://github.com/github/gh-actions-lock/blob/main/docs/troubleshooting.md#onboarding-required"
+            remediation: onboard it first with `gh actions-lock` (without --no-onboard)
+            severity: info
+            workflow: .github/workflows/deploy.yml
+          - category: onboarding-required
+            confidence: high
+            dependency: actions/setup-node@v4
+            detail: actions/setup-node@v4 has no lockfile entry; --no-onboard refuses to add new workflows or actions
+            doc_url: "https://github.com/github/gh-actions-lock/blob/main/docs/troubleshooting.md#onboarding-required"
+            remediation: onboard it first with `gh actions-lock` (without --no-onboard)
+            severity: info
+            workflow: .github/workflows/deploy.yml
+        lockfile_version: v0.0.3
+        valid: true
+        workflows:
+          - dependencies:
+              - direct: true
+                hash_algo: sha1
+                nwo: actions/checkout
+                ref: v4
+                sha: 11bd71901bbe5b1630ceea73d27597364c9af683
+            findings: []
+            path: .github/workflows/ci.yml
+            valid: true
+          - findings:
+              - category: onboarding-required
+                confidence: high
+                dependency: actions/checkout@v4
+                detail: actions/checkout@v4 has no lockfile entry; --no-onboard refuses to add new workflows or actions
+                doc_url: "https://github.com/github/gh-actions-lock/blob/main/docs/troubleshooting.md#onboarding-required"
+                remediation: onboard it first with `gh actions-lock` (without --no-onboard)
+                severity: info
+                workflow: .github/workflows/deploy.yml
+              - category: onboarding-required
+                confidence: high
+                dependency: actions/setup-node@v4
+                detail: actions/setup-node@v4 has no lockfile entry; --no-onboard refuses to add new workflows or actions
+                doc_url: "https://github.com/github/gh-actions-lock/blob/main/docs/troubleshooting.md#onboarding-required"
+                remediation: onboard it first with `gh actions-lock` (without --no-onboard)
+                severity: info
+                workflow: .github/workflows/deploy.yml
+            path: .github/workflows/deploy.yml
+            valid: true
+  - name: dbot_version_ref_suppressed
+    category: dependabot
+    description: "--no-narrow suppresses version-ref findings — not in JSON"
+    needs_token: true
+    flags: ["--no-onboard", "--no-narrow", "--no-interactive", "--json=valid,findings"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      lockfile_template: pinned_checkout
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      stdout_is_json: true
+      jq:
+        - expr: '.findings[] | select(.category == "version-ref") | .category'
+          equals: ""
+
+      golden_json:
+        cli_version: (devel)
+        findings: []
+        lockfile_version: v0.0.3
+        valid: true
+  - name: dbot_inconclusive_ref_blocks
+    category: dependabot
+    description: "Real-binary JSON/exit contract for an inconclusive recorded-ref check: fail closed and retain the lockfile; Go tests cover history-check logic"
+    needs_stub: true
+    tags: [stub]
+    flags: ["--no-onboard", "--no-narrow", "--no-interactive", "--json=valid,findings"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      lockfile_template: pinned_checkout
+    expect:
+      exit: 1
+      lockfile_deps_cover_direct: true
+      stdout_is_json: true
+      jq:
+        - expr: '.valid'
+          equals: "false"
+        - expr: '.findings | length'
+          equals: "1"
+        - expr: '.findings[0].category'
+          equals: 'reachability-unknown'
+        - expr: '.findings[0].severity'
+          equals: 'error'
+        - expr: '.findings[0].retryable'
+          equals: 'true'
+
+      lockfile_contains:
+        - "version: 'v0.0.2'"
+        - "'actions/checkout@v4':"
+        - "ref: 'v4'"
+        - "commit: 'sha1-11bd71901bbe5b1630ceea73d27597364c9af683'"
+
+  - name: dbot_renamed_repo_warns
+    category: dependabot
+    description: "Same-repo-ID rename reports a non-blocking repo-renamed finding in the JSON contract (Go tests cover the rewrite)"
+    needs_stub: true
+    tags: [stub]
+    flags: ["--no-onboard", "--no-narrow", "--no-interactive", "--no-fix", "--json=valid,findings"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      lockfile_template: pinned_checkout
+    expect:
+      exit: 0
+      stdout_is_json: true
+      jq:
+        - expr: '.valid'
+          equals: "true"
+        - expr: '.findings[0].category'
+          equals: 'repo-renamed'
+        - expr: '.findings[0].severity'
+          equals: 'warning'
+
+  - name: dbot_impostor_blocks
+    category: dependabot
+    description: "Commit that does not exist upstream blocks with a ref-missing error"
+    needs_token: true
+    tags: [smoke]
+    flags: ["--no-onboard", "--no-narrow", "--no-interactive", "--no-fix", "--json=findings"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["nodeselector/actions-test-fixtures@7b403c9ec14bd3ae0bbf793c2bee8815a7ac920b"]
+    expect:
+      exit: 1
+      stdout_is_json: true
+      stdout_contains: ["does not exist or is not reachable in nodeselector/actions-test-fixtures"]
+      jq:
+        - expr: '.findings | length'
+          gt: 0
+        - expr: '.findings[0].category'
+          equals: 'ref-missing'
+        - expr: '.findings[0].severity'
+          equals: 'error'
+
+  - name: dbot_forgery_blocks
+    category: dependabot
+    description: "Stale pin (lockfile SHA not reachable from the ref head) produces unreachable-pin/error finding"
+    needs_stub: true
+    tags: [stub]
+    flags: ["--no-onboard", "--no-narrow", "--no-interactive", "--relock", "--no-fix", "--json=valid,findings"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      lockfile_template: pinned_checkout
+    expect:
+      exit: 1
+      stdout_is_json: true
+      jq:
+        - expr: '.valid'
+          equals: "false"
+        - expr: '.findings | length'
+          greater_than: 0
+        - expr: '.findings[] | select(.category == "unreachable-pin") | .category'
+          equals: "unreachable-pin"
+        - expr: '.findings[] | select(.category == "unreachable-pin") | .severity'
+          equals: "error"
+
+      golden_json:
+        cli_version: (devel)
+        lockfile_version: v0.0.2
+        valid: false
+        findings:
+          - category: unreachable-pin
+            confidence: high
+            dependency: actions/checkout@v4
+            detail: "locked commit 11bd71901bbe is not in actions/checkout's history: it was force-pushed away, or the lockfile was edited; v4 currently points at bbbbbbbbbbbb"
+            doc_url: "https://github.com/github/gh-actions-lock/blob/main/docs/troubleshooting.md#unreachable-pin"
+            remediation: "verify it, then run `gh actions-lock --accept-moved`"
+            severity: error
+            workflow: .github/workflows/ci.yml
+
+      lockfile_contains:
+        - "'actions/checkout@v4':"
+        - "ref: 'v4'"
+        - "commit: 'sha1-"
+
+  - name: accept_moved_resolves_forgery
+    category: security
+    description: "--accept-moved re-resolves an unreachable-pin dep to the current live SHA"
+    needs_token: true
+    tags: [smoke]
+    flags: ["--accept-moved", "--no-narrow"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      lockfile_template: forgery_stale_checkout
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      lockfile_contains:
+        - "'actions/checkout@v4':"
+        - "ref: 'v4'"
+        - "commit: 'sha1-"
+
+  - name: relock_bumps_stale_branch_ref
+    category: security
+    description: "--relock bumps a moved branch ref (main) from a stale ancestor SHA to the live head"
+    needs_stub: true
+    flags: ["--relock", "--no-narrow"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@main"]
+      lockfile_template: pinned_checkout_main
+    expect:
+      exit: 0
+      lockfile_deps_cover_direct: true
+      lockfile_contains:
+        - "'actions/checkout@main':"
+        - "ref: 'main'"
+        - "commit: 'sha1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'"
+      lockfile_comment_excludes: "11bd71901bbe5b1630ceea73d27597364c9af683"
+
+  - name: onboard_roundtrip_v003
+    category: onboarding
+    description: "Real-binary dotcom onboarding emits v0.0.3 without hostnames and a complete live transitive dependency graph"
+    needs_token: true
+    tags: [real_repo]
+    live_repo: nodeselector/actions-test-fixtures
+    flags: [".github/workflows/happy-path.yml"]
+    fixtures:
+      delete_lockfile: true
+    expect:
+      exit: 0
+      lockfile_exists: true
+      lockfile_deps_cover_direct: true
+      lockfile_deps_cover_indirect: true
+      lockfile_contains:
+        - "version: 'v0.0.3'"
+        - "ref:"
+        - "commit: 'sha1-"
+        - "owner_id:"
+        - "repo_id:"
+      lockfile_excludes: ["hostname:"]
+      lockfile_comment_excludes: '^\s+tag:'
+      lockfile_comment_matches: "ref: '"
+
+  - name: fresh_tag_warns_without_cooldown
+    category: cooldown
+    description: "No Dependabot cooldown configured: pinning a tag released <3 days ago warns on the terminal"
+    needs_stub: true
+    tags: [stub]
+    flags: ["--no-narrow"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+    expect:
+      exit: 0
+      output_contains:
+        - "pinned to a very recent tag with no Dependabot cooldown configured"
+      # A successful run saves a run log but doesn't print its path.
+      output_excludes: ["Run log:"]
+
+  - name: fresh_tag_warns_within_cooldown
+    category: cooldown
+    description: "Real binary reads Dependabot cooldown default-days>0 as the fresh-tag window and warns with the cooldown wording"
+    needs_stub: true
+    tags: [stub]
+    flags: ["--no-narrow", "--json=findings"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      files:
+        .github/dependabot.yml: |
+          version: 2
+          updates:
+            - package-ecosystem: "github-actions"
+              directory: "/"
+              schedule:
+                interval: "weekly"
+              cooldown:
+                default-days: 30
+    expect:
+      exit: 0
+      stdout_is_json: true
+      stdout_contains:
+        - "fresh-tag"
+        - "newer than your configured cooldown (30 days)"
+
+  - name: fresh_tag_zero_days_still_warns
+    category: cooldown
+    description: "Dependabot cooldown default-days:0 cannot suppress the fresh-tag finding (no silent downgrade)"
+    needs_stub: true
+    tags: [stub]
+    flags: ["--no-narrow", "--json=findings"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      files:
+        .github/dependabot.yml: |
+          version: 2
+          updates:
+            - package-ecosystem: "github-actions"
+              directory: "/"
+              schedule:
+                interval: "weekly"
+              cooldown:
+                default-days: 0
+    expect:
+      stdout_is_json: true
+      stdout_contains:
+        - "fresh-tag"
+        - "pinned to a very recent tag with no Dependabot cooldown configured"
+
+  - name: cooldown_ignored_keys_suppressed_in_readonly
+    category: cooldown
+    description: "Real binary --no-fix keeps unpinned-action errors and exit status without irrelevant cooldown configuration warnings"
+    needs_stub: true
+    tags: [stub]
+    flags: ["--no-fix", "--no-narrow", "--json=findings"]
+    fixtures:
+      workflows:
+        ci.yml:
+          name: CI
+          actions: ["actions/checkout@v4"]
+      files:
+        .github/dependabot.yml: |
+          version: 2
+          updates:
+            - package-ecosystem: "github-actions"
+              directory: "/"
+              cooldown:
+                semver-major-days: 30
+    expect:
+      exit: 1
+      stdout_is_json: true
+      stdout_contains:
+        - "not-pinned"
+      stdout_excludes:
+        - "cooldown-config-ignored"
+        - "not supported and were ignored"

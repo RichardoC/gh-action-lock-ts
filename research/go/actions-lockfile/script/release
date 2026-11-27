@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+#
+# Cut a release tag for the Go sub-module.
+#
+# Usage:
+#   script/release <patch|minor|major> <--stable|--rc>
+#
+# The next version is computed from the latest go/vX.Y.Z tag and the chosen
+# bump. Maintainers run this locally to validate and push an annotated tag.
+# The tag workflow publishes it.
+#
+# Environment:
+#   RELEASE_DRY_RUN=1   Compute and print the next version, then stop before
+#                       tagging or pushing.
+#
+# Requires: git, go, make.
+
+set -euo pipefail
+
+MODULE_PATH="github.com/github/actions-lockfile/go"
+TAG_PREFIX="go/v"
+STABLE_TAG_RE='^go/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+TAG_RE='^go/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$'
+
+die() {
+  echo "error: $*" >&2
+  exit 1
+}
+
+validate_tag() {
+  [[ "$1" =~ $TAG_RE ]] ||
+    die "invalid release tag '$1'; expected go/vX.Y.Z or go/vX.Y.Z-rc.N"
+}
+
+fetch_main() {
+  git fetch --quiet --tags origin refs/heads/main:refs/remotes/origin/main
+}
+
+require_current_main() {
+  local commit="$1"
+  local main
+  fetch_main
+  main="$(git rev-parse refs/remotes/origin/main)"
+  [ "$commit" = "$main" ] ||
+    die "release commit ${commit} is not current main ${main}"
+}
+
+require_clean() {
+  if [ -n "$(git status --porcelain)" ]; then
+    git --no-pager status --short >&2
+    die "working tree is not clean"
+  fi
+}
+
+require_remote_annotated_tag() {
+  local tag="$1"
+  local commit="$2"
+  local remote_commit
+  remote_commit="$(git ls-remote --tags origin "refs/tags/${tag}^{}" | awk 'NR == 1 { print $1 }')"
+  [ "$remote_commit" = "$commit" ] ||
+    die "remote tag ${tag} is missing, is not annotated, or does not point to ${commit}"
+}
+
+guard_major_version() {
+  local major="$1"
+  if [ "$major" -ge 2 ] && [[ "$MODULE_PATH" != */v"$major" ]]; then
+    die "v${major}.x requires the module path to end in /v${major} (it is '$MODULE_PATH'); update go.mod and this script before release"
+  fi
+}
+
+select_tag() {
+  local bump="$1"
+  local prerelease="$2"
+  local latest="" t
+  local tags=()
+
+  while IFS= read -r t; do
+    [ -n "$t" ] || continue
+    tags+=("$t")
+    if [ -z "$latest" ] && [[ "$t" =~ $STABLE_TAG_RE ]]; then
+      latest="$t"
+    fi
+  done
+
+  local base
+  if [ -z "$latest" ]; then
+    base="0.0.0"
+  else
+    base="${latest#"$TAG_PREFIX"}"
+  fi
+
+  local major rest minor patch stable_tag
+  major="${base%%.*}"
+  rest="${base#*.}"
+  minor="${rest%%.*}"
+  patch="${rest#*.}"
+  case "$bump" in
+    major) major=$((major + 1)); minor=0; patch=0 ;;
+    minor) minor=$((minor + 1)); patch=0 ;;
+    patch) patch=$((patch + 1)) ;;
+  esac
+  stable_tag="${TAG_PREFIX}${major}.${minor}.${patch}"
+
+  if [ "$prerelease" = "0" ]; then
+    printf '%s\n' "$stable_tag"
+    return
+  fi
+
+  local highest=0 n
+  for t in "${tags[@]}"; do
+    case "$t" in
+      "$stable_tag"-rc.*)
+        n="${t#"$stable_tag-rc."}"
+        if [[ "$n" =~ ^[1-9][0-9]*$ ]] && [ "$n" -gt "$highest" ]; then
+          highest="$n"
+        fi
+        ;;
+    esac
+  done
+  printf '%s-rc.%d\n' "$stable_tag" "$((highest + 1))"
+}
+
+cut_tag() {
+  local bump="$1"
+  local prerelease="$2"
+
+  local branch
+  branch="$(git symbolic-ref --quiet --short HEAD || true)"
+  [ "$branch" = "main" ] || die "releases must be cut from main (got ${branch:-detached HEAD})"
+  require_clean
+  require_current_main "$(git rev-parse HEAD)"
+
+  # The tag must contain generated output and pass the full repository checks.
+  make generate
+  if [ -n "$(git status --porcelain -- go/)" ]; then
+    echo "go/ tree is dirty after 'make generate':" >&2
+    git --no-pager status --porcelain -- go/ >&2
+    die "commit regenerated output before releasing"
+  fi
+  make lint
+  make test
+
+  local actual_module
+  actual_module="$(cd go && go list -m)"
+  [ "$actual_module" = "$MODULE_PATH" ] ||
+    die "module path is '$actual_module', expected '$MODULE_PATH'"
+
+  local tag version major
+  tag="$(git tag --list "${TAG_PREFIX}*" --sort=-v:refname | select_tag "$bump" "$prerelease")"
+  version="${tag#go/}"
+  major="${version#v}"
+  major="${major%%.*}"
+  guard_major_version "$major"
+
+  validate_tag "$tag"
+  git rev-parse -q --verify "refs/tags/${tag}" >/dev/null &&
+    die "tag ${tag} already exists"
+
+  echo "Cutting ${tag} (module version ${version}) at $(git rev-parse --short HEAD)"
+  if [ "${RELEASE_DRY_RUN:-}" = "1" ]; then
+    echo "RELEASE_DRY_RUN=1 set; stopping before tag and push."
+    return
+  fi
+
+  git tag -a "$tag" -m "$tag"
+  local commit
+  commit="$(git rev-parse "${tag}^{commit}")"
+  require_current_main "$commit"
+  git push origin "refs/tags/${tag}"
+  require_remote_annotated_tag "$tag" "$commit"
+  echo "Pushed ${tag}; the tag workflow will create the release."
+}
+
+main() {
+  cd "$(dirname "$0")/.."
+
+  [ "$#" -eq 2 ] ||
+    die "usage: script/release <patch|minor|major> <--stable|--rc>"
+
+  local bump="${1:-}"
+  case "$bump" in
+    patch | minor | major) ;;
+    *) die "usage: script/release <patch|minor|major> <--stable|--rc>" ;;
+  esac
+
+  local prerelease
+  case "$2" in
+    --stable) prerelease=0 ;;
+    --rc) prerelease=1 ;;
+    *) die "usage: script/release <patch|minor|major> <--stable|--rc>" ;;
+  esac
+
+  cut_tag "$bump" "$prerelease"
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi
