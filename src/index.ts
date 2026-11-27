@@ -70,3 +70,11 @@ export {
 } from "./semver.ts";
 
 export { bestRef, isValidAlgoHex, splitRef } from "./ref.ts";
+
+export {
+  LOCKFILE_HEADER,
+  canonicalRef,
+  serialize,
+  type SerializableLockfile,
+  type SerializeOptions,
+} from "./serialize.ts";
