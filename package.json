@@ -5,7 +5,7 @@
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=26"
+    "node": ">=22"
   },
   "sideEffects": false,
   "main": "./dist/index.js",

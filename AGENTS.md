@@ -16,10 +16,11 @@ VS Code extension and must package cleanly into a bundled extension host.
    such bar. Current runtime deps: `yaml` (YAML read/write; correct full-YAML
    reading is a known rabbit hole — YAML 1.1/1.2 bools, anchors, tabs — and
    the extension consuming this library already bundles it).
-2. **Node >= 26, latest TypeScript.** This is a new project; do not write
-   compatibility shims for older Node/TS. `engines.node` is `>=26`.
-   Tests are plain `node:test` `.ts` files run directly by `node --test`
-   (Node's built-in type-stripping) — `node:test` is a real tool, not a
+2. **Node >= 22, latest TypeScript.** `engines.node` is `>=22` (the published
+   library must load in a VS Code extension host, which currently runs
+   Node 22); develop and test on Node 26.x. Tests are plain `node:test`
+   `.ts` files run directly by `node --test` (Node's built-in type-stripping;
+   on by default since Node 22.18) — `node:test` is a real tool, not a
    hand-rolled one; it matches the consuming extension's test idiom.
 3. **Erasable TypeScript syntax only** in code executed without a separate
    build (tests): no `enum`, no namespaces, no parameter properties.
@@ -59,11 +60,21 @@ Harness: Pi coding agent 1.6.1
 ```
 
 **Do not call `git commit` directly.** Always commit via the wrapper, which
-appends the trailers automatically:
+builds the full message (subject, blank line, body, blank line, trailer block)
+into a temp file and commits with `git commit -F` — portable to any git
+version (`git commit --trailer` needs git >= 2.49) and a single source of
+truth for the format. **Pass the whole commit message as one argument**,
+single-quoted or via a quoted heredoc so backticks/dollars stay literal:
 
 ```sh
 npm run check
-npm run commit -- -m "Subject line" -m "Body paragraphs"
+./scripts/commit.sh "$(cat <<'EOF'
+Subject line
+
+Body paragraphs; backticks `npm test` and $VARS stay literal inside the heredoc.
+EOF
+)"
+# extra git-commit args (paths, --amend, …) go after the message argument
 ```
 
 `scripts/commit.sh` reads `PI_MODEL` and gets the harness version from
@@ -72,7 +83,7 @@ overrides and never drop the trailers:
 
 ```sh
 MODEL="<arch>:<org>/<model>" HARNESS="<harness name> <version>" \
-    npm run commit -- -m "Subject"
+    ./scripts/commit.sh "<message>"
 ```
 
 If the model or harness cannot be determined, use `Model: unknown` /

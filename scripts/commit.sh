@@ -1,24 +1,47 @@
 #!/bin/sh
 # commit.sh — git commit with mandatory AI-attribution trailers.
 #
-# Usage (agents MUST use this instead of bare `git commit`):
-#   npm run commit -- -m "Subject" [-m "Body"] [other git-commit args]
-#
-# Appends trailers naming the LLM and harness that produced the commit, per
-# the policy in AGENTS.md (modeled on certeù/vigilo, extended with versions):
+# Agents MUST use this instead of bare `git commit`. It appends a proper Git
+# trailer block (blank-line separated, at the end) naming the LLM and harness:
 #
 #   Model: hf:zai-org/GLM-5.3
 #   Harness: Pi coding agent 1.6.1
 #
-# Values are taken from the environment (PI_MODEL, PI_VERSION) with
-# `pi --version` as a fallback. Other harnesses: set MODEL= and HARNESS=
-# environment overrides (e.g. `HARNESS="Claude Code 2.1.0" MODEL=... `).
+# Usage:
+#   scripts/commit.sh "<full commit message>" [other git-commit args]
+#
+#   Example: scripts/commit.sh "$(cat <<'EOF'
+#   Subject line
+#
+#   Body paragraph.
+#   EOF
+#   )"
+#   scripts/commit.sh "$(cat msg.txt)" --amend --no-edit-lookalikes...
+#
+# The message argument is used verbatim (single-quote it or use a heredoc so
+# backticks/dollar signs stay literal); everything after it is passed to
+# `git commit` unchanged. We write the message to a file and commit with -F
+# (portable to any git version; `git commit --trailer` needs git >= 2.49).
+#
+# Values: PI_MODEL and `pi --version` by default. Other harnesses override:
+#   MODEL="<model>" HARNESS="<harness> <version>" scripts/commit.sh "<msg>"
 
 set -eu
 
-model="${MODEL:-${PI_MODEL:-unknown}}"
-if [ -z "$model" ]; then model="unknown"; fi
+if [ "$#" -lt 1 ]; then
+    echo "usage: scripts/commit.sh \"<full commit message>\" [git-commit args...]" >&2
+    exit 2
+fi
 
+msg_file=$(mktemp) || exit 1
+trap 'rm -f "$msg_file"' EXIT
+
+printf '%s' "$1" > "$msg_file"
+[ -s "$msg_file" ] || { echo "ERROR: empty commit message" >&2; exit 2; }
+# Normalize: strip trailing newlines, then exactly one newline before trailers.
+printf '%s' "$(cat "$msg_file")" > "$msg_file" 2>/dev/null || true
+
+model="${MODEL:-${PI_MODEL:-unknown}}"
 harness="${HARNESS:-}"
 if [ -z "$harness" ]; then
     pi_version=""
@@ -30,6 +53,7 @@ if [ -z "$harness" ]; then
     harness="Pi coding agent${pi_version:+ $pi_version}"
 fi
 
-exec git commit "$@" \
-    --trailer="Model: $model" \
-    --trailer="Harness: $harness"
+printf '\n\nModel: %s\nHarness: %s\n' "$model" "$harness" >> "$msg_file"
+
+shift
+exec git commit -F "$msg_file" "$@"
