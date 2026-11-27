@@ -4,9 +4,13 @@ Read, verify, and generate [GitHub Actions workflow dependency
 lockfiles](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles)
 (`.github/workflows/actions.lock`) in TypeScript.
 
-- Zero runtime dependencies; Node >= 26.
-- Pure, in-memory core: parsing, validation, canonicalization, and deterministic
-  serialization operate on strings and typed structs — no `fs`/`net`.
+- Minimal dependencies (never zero for its own sake): stdlib first; otherwise
+  small, well-maintained libraries where hand-rolling would invent risky logic.
+  Runtime dep today: `yaml`.
+- Pure, in-memory core ("bytes in, bytes out"): parsing, validation,
+  canonicalization, and deterministic serialization operate on strings and
+  typed structs; GitHub API access is injected by the caller through an
+  exported `GitHubClient` interface.
 - Format-faithful: follows the authoritative definition in
   [`github/actions-lockfile`](https://github.com/github/actions-lockfile)
   (schema versions `v0.0.1`–`v0.0.3`, written as `v0.0.3`), with resolution

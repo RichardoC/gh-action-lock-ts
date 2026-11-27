@@ -35,6 +35,9 @@
     "supply-chain",
     "pinning"
   ],
+  "dependencies": {
+    "yaml": "^2.9.0"
+  },
   "repository": {
     "type": "git",
     "url": "github:OWASP/gh-action-lock-ts"

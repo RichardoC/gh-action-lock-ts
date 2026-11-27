@@ -8,19 +8,29 @@ VS Code extension and must package cleanly into a bundled extension host.
 
 ## Ground rules
 
-1. **Zero runtime dependencies.** Runtime `dependencies` in `package.json` must
-   stay empty (or require explicit owner approval per added dep). DevDependencies
-   don't count. Lean on the Node 26 standard library first.
+1. **Minimal dependencies — don't reinvent.** Prefer the Node 26 standard library,
+   then small, well-maintained, permissively licensed packages when using one
+   beats writing the logic ourselves (a full YAML parser is exactly this).
+   Adding a runtime dependency requires a one-line justification in the commit
+   (what it replaces, why hand-rolling is worse). devDependencies have no
+   such bar. Current runtime deps: `yaml` (YAML read/write; correct full-YAML
+   reading is a known rabbit hole — YAML 1.1/1.2 bools, anchors, tabs — and
+   the extension consuming this library already bundles it).
 2. **Node >= 26, latest TypeScript.** This is a new project; do not write
    compatibility shims for older Node/TS. `engines.node` is `>=26`.
-   Tests are plain `.ts` files run directly by `node --test` (Node's built-in
-   type-stripping) — no test framework dependency.
-3. **Erasable TypeScript syntax only** in `src/` (no `enum`, no namespaces, no
-   parameter properties): the same files must run under type stripping.
+   Tests are plain `node:test` `.ts` files run directly by `node --test`
+   (Node's built-in type-stripping) — `node:test` is a real tool, not a
+   hand-rolled one; it matches the consuming extension's test idiom.
+3. **Erasable TypeScript syntax only** in code executed without a separate
+   build (tests): no `enum`, no namespaces, no parameter properties.
+   `src/` follows this too unless `tsc` must emit it.
 4. **Pure core, injected I/O.** Parsing, validation, canonicalization, and
-   serialization are pure functions on strings + typed structs. All network
-   (GitHub API) and filesystem access happens behind interfaces the *consumer*
-   injects; the library never imports `net`/`fs` in its core modules.
+   serialization are pure functions on strings + typed structs (`bytes in,
+   bytes out`, like `github/actions-lockfile`). All network (GitHub API)
+   and filesystem access happens behind exported interfaces (`GitHubClient`,
+   optional defaults using global `fetch`); core modules never import
+   `node:fs`/`node:net`. Read layer never writes; serialization is the only
+   write-side API.
 5. **Determinism.** Serializing an unchanged parsed lockfile must be
    byte-identical; no timestamps, no locale/date-dependent output, sorted keys.
 6. **Port, don't invent.** Semantics follow the MIT-licensed reference sources:
