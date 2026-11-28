@@ -69,6 +69,30 @@ serialize(lockfile);                           // byte-identical round-trip
   plain schema field names, 4-space indent, standard header. Byte-identical
   for unchanged input.
 
+## Generate. `resolveLockfile(workflows, resolver, opts?)`
+
+The M2 generator port from `gh actions-lock`'s resolver pipeline
+(`internal/resolve/discovery.go` + `uses` + `state.go` writer semantics):
+
+- the caller supplies raw `uses:` strings per workflow (the core never
+  parses YAML files), plus a `LockfileResolver` — `GitHubClient` plus
+  `fetchActionYml`; `FetchGitHubClient` implements all of it on plain fetch.
+- composite actions are walked transitively: `action.yml` fetched at each
+  pinned COMMIT, parsed by `parseActionMeta` (size-capped), nested remote
+  `uses:` become lock entries and per-entry `uses:` edges. Depth capped at
+  the runner's composite recursion limit (`DEFAULT_MAX_RECURSION_DEPTH`, 10),
+  configurable via `opts.maxDepth`; a cap hit emits a `max-depth-exceeded`
+  finding AND `process.emitWarning` with `code
+  "GH_ACTION_LOCK_MAX_DEPTH_EXCEEDED"` — never a silent truncate.
+- workflow lists stay DIRECT-ONLY (state.go's writer semantics — the
+  upstream reader doc comment says "transitive"; trust the writer and the
+  producer's own committed lockfile). Reusable workflow calls are pinned at
+  `OWNER/REPO@REF` — a deliberate, documented divergence from upstream
+  issue #179 so generated files pass `verifyLocalCoverage`.
+- deterministic findings array (ordered by workflowPath, pinKey, kind) and
+  a byte-deterministic `text` (the header-on `serialize` output), stable
+  regardless of request interleaving (bounded concurrency, default 5).
+
 ## Verify (offline). `verifyLocalCoverage(lockfile, workflows)`
 
 Ported from `gh actions-lock --verify-local`. The caller supplies each
