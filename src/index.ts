@@ -78,3 +78,32 @@ export {
   type SerializableLockfile,
   type SerializeOptions,
 } from "./serialize.ts";
+
+export {
+  verifyLocalCoverage,
+  type VerifyLocalFinding,
+  type VerifyLocalFindingKind,
+  type VerifyLocalResult,
+  type VerifyLocalSeverity,
+  type WorkflowUses,
+} from "./verify-local.ts";
+
+export {
+  FetchGitHubClient,
+  DEFAULT_GITHUB_API_BASE_URL,
+  GitHubClientError,
+  type FetchGitHubClientOptions,
+  type GitHubClient,
+  type GitHubClientErrorCode,
+  type RepoIdentity,
+  type ResolvedRef,
+} from "./github/client.ts";
+
+export {
+  verifyPins,
+  type VerifyPinsFinding,
+  type VerifyPinsFindingKind,
+  type VerifyPinsOptions,
+  type VerifyPinsResult,
+  type VerifyPinsSeverity,
+} from "./github/verify-pins.ts";
