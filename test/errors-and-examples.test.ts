@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
@@ -56,25 +55,29 @@ test("reader-side failures stay plain LockfileParseError", () => {
  */
 function exampleRoot(): string {
   if (existsSync(path.join(REPO, "dist", "index.js"))) return REPO;
-  const tmp = mkdtempSync(path.join(tmpdir(), "gh-action-lock-examples-"));
-  const tsc = spawnSync(
-    process.execPath,
-    [
-      "node_modules/typescript/bin/tsc",
-      "-p",
-      "tsconfig.json",
-      "--outDir",
-      path.join(tmp, "dist"),
-    ],
-    { cwd: REPO },
-  );
-  assert.equal(tsc.status, 0, `scratch tsc failed:\n${tsc.stdout}${tsc.stderr}`);
-  cpSync(path.join(REPO, "examples"), path.join(tmp, "examples"), { recursive: true });
-  return tmp;
+  // Inside the repo (not os.tmpdir): the emitted code's `yaml` dependency
+  // resolves by walking up to the repo's node_modules, exactly as it would
+  // in place.
+  return mkdtempSync(path.join(REPO, ".test-scratch-"));
 }
+
+test.after(() => {
+  for (const dir of readdirSync(REPO)) {
+    if (dir.startsWith(".test-scratch-")) rmSync(path.join(REPO, dir), { recursive: true, force: true });
+  }
+});
 
 test("examples run clean end-to-end (docs are real code)", async () => {
   const root = exampleRoot();
+  if (root !== REPO) {
+    const tsc = spawnSync(
+      process.execPath,
+      ["node_modules/typescript/bin/tsc", "-p", "tsconfig.json", "--outDir", path.join(root, "dist")],
+      { cwd: REPO },
+    );
+    assert.equal(tsc.status, 0, `scratch tsc failed:\n${tsc.stdout}${tsc.stderr}`);
+    cpSync(path.join(REPO, "examples"), path.join(root, "examples"), { recursive: true });
+  }
   for (const [file, expect] of [
     ["examples/parse-and-verify.mjs", ["coverage ok: true"]],
     ["examples/generate-lockfile.mjs", ["deterministic: true"]],

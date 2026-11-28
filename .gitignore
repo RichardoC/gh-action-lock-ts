@@ -8,3 +8,4 @@ dist-cjs/
 # stray tsc emit (experiments) must never land here
 src/**/*.js
 src/**/*.d.ts
+.test-scratch-*
