@@ -12,22 +12,32 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.js"
-    }
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist-cjs/index.js"
+      }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
+    "dist-cjs",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "examples"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && cp dist/index.d.ts dist/index.d.cts",
     "test": "node --test test/",
     "check": "tsc -p tsconfig.json --noEmit && node --test test/",
     "commit": "./scripts/commit.sh",
-    "check:upstream": "./scripts/check-upstream-refs.sh"
+    "check:upstream": "./scripts/check-upstream-refs.sh",
+    "check:pack": "npm run build && publint",
+    "prepublishOnly": "npm run check && npm run check:pack"
   },
   "keywords": [
     "github-actions",
@@ -42,10 +52,15 @@
   },
   "repository": {
     "type": "git",
-    "url": "github:OWASP/gh-action-lock-ts"
+    "url": "git+https://github.com/OWASP/gh-action-lock-ts.git"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "publint": "^0.3.25",
     "typescript": "^7.0.2"
-  }
+  },
+  "bugs": {
+    "url": "https://github.com/OWASP/gh-action-lock-ts/issues"
+  },
+  "homepage": "https://github.com/OWASP/gh-action-lock-ts#readme"
 }

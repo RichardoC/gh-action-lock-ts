@@ -27,7 +27,14 @@ export {
   type VersionPolicy,
 } from "./lockfile.ts";
 
-export { LockfileParseError, isLockfileParseError, type LockfileErrorCode } from "./errors.ts";
+export {
+  LockfileParseError,
+  LockfileSerializeError,
+  isLockfileError,
+  isLockfileParseError,
+  isLockfileSerializeError,
+  type LockfileErrorCode,
+} from "./errors.ts";
 
 export { MAX_ACTION_META_SIZE, parseActionMeta, type ActionMeta } from "./action-meta.ts";
 

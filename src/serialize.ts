@@ -29,9 +29,10 @@
  * - owner_id/repo_id are plain integers.
  */
 
-import { LockfileParseError } from "./errors.ts";
+import { LockfileSerializeError } from "./errors.ts";
 import { LOCKFILE_VERSION, LOCKFILE_PATH, type Action } from "./lockfile.ts";
 import { isFullSha } from "./pin.ts";
+import { isValidAlgoHex } from "./ref.ts";
 
 /** Written by `gh actions-lock`; kept byte-identical. */
 export const LOCKFILE_HEADER_LINES = [
@@ -106,7 +107,7 @@ export function serialize(lock: SerializableLockfile, opts: SerializeOptions = {
       const addField = (text: string) => fields.push(`${ind(2)}${text}`);
       if (version === "v0.0.3" && action.hostname && action.hostname !== "" && action.hostname !== homeHost) {
         if (action.hostname !== "github.com") {
-          throw new LockfileParseError(
+          throw new LockfileSerializeError(
             "LOCKFILE_INVALID_FIELD_VALUE",
             `dependency ${key} is pinned to ${action.hostname}, not the home host ${homeHost} or github.com`,
           );
@@ -119,8 +120,15 @@ export function serialize(lock: SerializableLockfile, opts: SerializeOptions = {
         addField(`ref: ${q(action.ref)}`);
       }
       if (action.commit && action.commit !== "") {
-        checkEmitString(action.commit, "commit");
-        addField(`commit: ${q(action.commit)}`);
+        const commit = action.commit;
+        checkEmitString(commit, "commit");
+        if (!isValidAlgoHex(commit.toLowerCase())) {
+          throw new LockfileSerializeError(
+            "LOCKFILE_INVALID_FIELD_VALUE",
+            `commit "${commit}" for dependency "${key}" is not an algo-hex digest (e.g. "sha1-abc…"); refusing to emit an unparsable lockfile`,
+          );
+        }
+        addField(`commit: ${q(commit)}`);
       }
       if (action.owner_id !== undefined) addField(`owner_id: ${intOrThrow(action.owner_id, key, "owner_id")}`);
       if (action.repo_id !== undefined) addField(`repo_id: ${intOrThrow(action.repo_id, key, "repo_id")}`);
@@ -165,7 +173,7 @@ function checkEmitString(value: string, what: string): void {
   for (const c of value) {
     const code = c.codePointAt(0)!;
     if (code <= 0x1f || code === 0x7f) {
-      throw new LockfileParseError(
+      throw new LockfileSerializeError(
         "LOCKFILE_INVALID_FIELD_VALUE",
         `${what} contains a control character and cannot be serialized deterministically: ${JSON.stringify(value)}`,
       );
@@ -175,7 +183,7 @@ function checkEmitString(value: string, what: string): void {
 
 function intOrThrow(value: number, key: string, field: string): string {
   if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new LockfileParseError(
+    throw new LockfileSerializeError(
       "LOCKFILE_INVALID_FIELD_VALUE",
       `action field "${field}" must be a positive integer for dependency "${key}", got ${String(value)}`,
     );

@@ -70,7 +70,31 @@ export class LockfileParseError extends Error {
   }
 }
 
-/** Type guard for the parse error class. */
+/**
+ * A failure to serialize or otherwise WRITE lockfile-shaped values (invalid
+ * digests, control characters, oversized metadata) — thrown by serialize()
+ * and the generator. Shares the parse error's shape (code, line, column) so
+ * consumers can guard with isLockfileError-style checks, but splits the
+ * class so retry/UX logic can distinguish reader vs writer failures.
+ */
+export class LockfileSerializeError extends LockfileParseError {
+  constructor(code: LockfileErrorCode, msg: string, opts?: { line?: number; column?: number; cause?: unknown }) {
+    super(code, msg, opts);
+    this.name = "LockfileSerializeError";
+  }
+}
+
+/** Type guard for the writer-side error class. */
+export function isLockfileSerializeError(e: unknown): e is LockfileSerializeError {
+  return e instanceof LockfileSerializeError;
+}
+
+/** Type guard for the parse error class (covers the serialize subclass too). */
 export function isLockfileParseError(e: unknown): e is LockfileParseError {
+  return e instanceof LockfileParseError;
+}
+
+/** Type guard for any lockfile-domain error (parse or serialize). */
+export function isLockfileError(e: unknown): e is LockfileParseError {
   return e instanceof LockfileParseError;
 }

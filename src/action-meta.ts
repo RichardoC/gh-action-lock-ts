@@ -25,7 +25,7 @@
 
 import { isAlias, isMap, isScalar, isSeq, LineCounter, parseAllDocuments, Scalar, YAMLMap, type Node, type Pair } from "yaml";
 
-import { LockfileParseError } from "./errors.ts";
+import { LockfileSerializeError } from "./errors.ts";
 
 /**
  * Maximum byte length parseActionMeta accepts
@@ -67,7 +67,7 @@ export function parseActionMeta(contents: string): ActionMeta {
     bytes = new TextEncoder().encode(contents).length;
   }
   if (bytes > MAX_ACTION_META_SIZE) {
-    throw new LockfileParseError(
+    throw new LockfileSerializeError(
       "LOCKFILE_ACTION_META_TOO_LARGE",
       `action metadata too large: ${bytes} bytes (max ${MAX_ACTION_META_SIZE})`,
     );
