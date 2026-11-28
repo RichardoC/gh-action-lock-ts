@@ -32,13 +32,13 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node -e \"require('node:fs').writeFileSync('dist-cjs/package.json', JSON.stringify({ type: 'commonjs' }, null, 2) + '\\n')\"",
-    "test": "node --test test/",
-    "check": "tsc -p tsconfig.json --noEmit && node --test test/",
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "check": "tsc -p tsconfig.json --noEmit && node --experimental-strip-types --test test/*.test.ts",
     "commit": "./scripts/commit.sh",
     "check:upstream": "./scripts/check-upstream-refs.sh",
     "check:pack": "npm run build && publint && attw --pack . && node scripts/smoke-build.mjs",
     "prepublishOnly": "npm run check && npm run check:pack",
-    "check:coverage": "node --experimental-test-coverage --test test/"
+    "check:coverage": "node --experimental-strip-types --experimental-test-coverage --test test/*.test.ts"
   },
   "keywords": [
     "github-actions",

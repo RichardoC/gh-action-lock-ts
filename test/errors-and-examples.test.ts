@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
@@ -57,34 +57,33 @@ function exampleRoot(): string {
   if (existsSync(path.join(REPO, "dist", "index.js"))) return REPO;
   // Inside the repo (not os.tmpdir): the emitted code's `yaml` dependency
   // resolves by walking up to the repo's node_modules, exactly as it would
-  // in place.
+  // in place. Scratch removal is handled inline (finally) — crash-proofing
+  // falls to the .test-scratch-* .gitignore guard.
   return mkdtempSync(path.join(REPO, ".test-scratch-"));
 }
 
-test.after(() => {
-  for (const dir of readdirSync(REPO)) {
-    if (dir.startsWith(".test-scratch-")) rmSync(path.join(REPO, dir), { recursive: true, force: true });
-  }
-});
-
 test("examples run clean end-to-end (docs are real code)", async () => {
   const root = exampleRoot();
-  if (root !== REPO) {
-    const tsc = spawnSync(
-      process.execPath,
-      ["node_modules/typescript/bin/tsc", "-p", "tsconfig.json", "--outDir", path.join(root, "dist")],
-      { cwd: REPO },
-    );
-    assert.equal(tsc.status, 0, `scratch tsc failed:\n${tsc.stdout}${tsc.stderr}`);
-    cpSync(path.join(REPO, "examples"), path.join(root, "examples"), { recursive: true });
-  }
-  for (const [file, expect] of [
-    ["examples/parse-and-verify.mjs", ["coverage ok: true"]],
-    ["examples/generate-lockfile.mjs", ["deterministic: true"]],
-  ] as const) {
-    const { stdout } = await exec(process.execPath, [path.join(root, file)], {});
-    for (const marker of expect) {
-      assert.ok(stdout.includes(marker), `${file} output missing "${marker}":\n${stdout}`);
+  try {
+    if (root !== REPO) {
+      const tsc = spawnSync(
+        process.execPath,
+        ["node_modules/typescript/bin/tsc", "-p", "tsconfig.json", "--outDir", path.join(root, "dist")],
+        { cwd: REPO },
+      );
+      assert.equal(tsc.status, 0, `scratch tsc failed:\n${tsc.stdout}${tsc.stderr}`);
+      cpSync(path.join(REPO, "examples"), path.join(root, "examples"), { recursive: true });
     }
+    for (const [file, expect] of [
+      ["examples/parse-and-verify.mjs", ["coverage ok: true"]],
+      ["examples/generate-lockfile.mjs", ["deterministic: true"]],
+    ] as const) {
+      const { stdout } = await exec(process.execPath, [path.join(root, file)], {});
+      for (const marker of expect) {
+        assert.ok(stdout.includes(marker), `${file} output missing "${marker}":\n${stdout}`);
+      }
+    }
+  } finally {
+    if (root !== REPO) rmSync(root, { recursive: true, force: true });
   }
 });
