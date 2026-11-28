@@ -4,7 +4,9 @@
  * supervisor: workflows lists are DIRECT-ONLY (state.go Set + the upstream
  * fixture), remote reusable workflow uses pin at OWNER/REPO@REF (divergence
  * from gh-actions-lock #179 required by the verifyLocalCoverage contract),
- * and the depth cap warns twice — finding + process.emitWarning.
+ * The depth cap: the default policy THROWS the typed MaxDepthExceededError
+ * (explicit failure), and the "finding" policy downgrades to the Go-style
+ * dual warning (finding + process.emitWarning). Both are covered.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -12,6 +14,7 @@ import { test } from "node:test";
 import {
   DEFAULT_MAX_RECURSION_DEPTH,
   GitHubClientError,
+  isMaxDepthExceededError,
   MAX_DEPTH_EXCEEDED_WARNING_CODE,
   MAX_DEPTH_EXCEEDED_WARNING_TYPE,
   parse,
@@ -391,7 +394,56 @@ test("cycle back-edge: error finding, edge dropped, text still parses, no hang",
   assert.ok(parsed.dependencies.size >= 1);
 });
 
-test("depth cap at the Go default: chain of 11 trips once at depth 10", async () => {
+test("depth cap default policy: chain of 11 THROWS MaxDepthExceededError (explicit, never partial)", async () => {
+  const chain: string[] = [];
+  for (let i = 1; i <= 11; i++) chain.push(`cy/c${i}@r`);
+  const refs: Record<string, string> = {};
+  const repos: Record<string, RepoIdentity> = {};
+  const manifests: Record<string, string> = {};
+  const shas: string[] = [];
+  for (let i = 1; i <= 11; i++) shas.push(`${String(i).repeat(39)}${i}`.slice(0, 40));
+  for (let i = 0; i < chain.length; i++) {
+    refs[chain[i]!] = shas[i]!;
+    repos[`cy/c${i + 1}`] = { ownerId: 99, repoId: 100 + i };
+    const next = i + 1 < chain.length ? chain[i + 1]! : undefined;
+    manifests[`cy/c${i + 1}@${shas[i]}`] = next === undefined ? "name: e\n" : composite(next);
+  }
+  const m = new MockResolver({ refs, repos, manifests });
+  await assert.rejects(
+    resolveLockfile([wf("ci.yml", [chain[0]!])], m),
+    (e) => {
+      assert.ok(isMaxDepthExceededError(e), "typed guard");
+      assert.equal(e.name, "MaxDepthExceededError");
+      assert.equal(e.code, "GH_ACTION_LOCK_MAX_DEPTH_EXCEEDED");
+      assert.equal(e.maxDepth, DEFAULT_MAX_RECURSION_DEPTH);
+      assert.deepEqual(e.frontierPins, ["cy/c11@r"], "the unexpanded frontier is named");
+      assert.match(e.message, /exceeded max depth 10/);
+      return true;
+    },
+  );
+});
+
+test("depth cap at the Go name: raise the cap, deep chain resolves clean", async () => {
+  const chain: string[] = [];
+  for (let i = 1; i <= 11; i++) chain.push(`cy/c${i}@r`);
+  const refs: Record<string, string> = {};
+  const repos: Record<string, RepoIdentity> = {};
+  const manifests: Record<string, string> = {};
+  const shas: string[] = [];
+  for (let i = 1; i <= 11; i++) shas.push(`${String(i).repeat(39)}${i}`.slice(0, 40));
+  for (let i = 0; i < chain.length; i++) {
+    refs[chain[i]!] = shas[i]!;
+    repos[`cy/c${i + 1}`] = { ownerId: 99, repoId: 100 + i };
+    const next = i + 1 < chain.length ? chain[i + 1]! : undefined;
+    manifests[`cy/c${i + 1}@${shas[i]}`] = next === undefined ? "name: e\n" : composite(next);
+  }
+  const m = new MockResolver({ refs, repos, manifests });
+  const r = await resolveLockfile([wf("ci.yml", [chain[0]!])], m, { maxDepth: 12 });
+  assert.equal(r.lockfile.dependencies.size, 11, "raising the cap is the configured-okay path");
+  assert.ok(!r.findings.some((f) => f.kind === "max-depth-exceeded"));
+});
+
+test("depth cap at the Go default: chain of 11 trips once at depth 10 (finding mode)", async () => {
   // c1 → c2 → … → c11: waves 0..9 resolve c1..c10; c11 is the frontier.
   const chain: string[] = [];
   for (let i = 1; i <= 11; i++) chain.push(`cy/c${i}@r`);
@@ -408,7 +460,7 @@ test("depth cap at the Go default: chain of 11 trips once at depth 10", async ()
   }
   const m = new MockResolver({ refs, repos, manifests });
   const warnings = await captureWarnings(async () => {
-    const r = await resolveLockfile([wf("ci.yml", [chain[0]!])], m);
+    const r = await resolveLockfile([wf("ci.yml", [chain[0]!])], m, { onMaxDepthExceeded: "finding" });
     const f = r.findings.find((x) => x.kind === "max-depth-exceeded")!;
     assert.equal(f.severity, "warning");
     assert.equal(f.pinKey, "cy/c11@r");
@@ -422,7 +474,7 @@ test("depth cap at the Go default: chain of 11 trips once at depth 10", async ()
   assert.match(String(warnings[0]!.message), /max depth 10 at cy\/c11@r/);
 });
 
-test("shallow opts.maxDepth trips the same dual warning earlier", async () => {
+test("shallow opts.maxDepth trips the same dual warning earlier (finding mode)", async () => {
   const refs: Record<string, string> = { "cy/c1@r": A_SHA, "cy/c2@r": B_SHA, "cy/c3@r": C_SHA };
   const repos: Record<string, RepoIdentity> = {
     "cy/c1": { ownerId: 1, repoId: 1 },
@@ -436,7 +488,7 @@ test("shallow opts.maxDepth trips the same dual warning earlier", async () => {
   };
   const m = new MockResolver({ refs, repos, manifests });
   const warnings = await captureWarnings(async () => {
-    const r = await resolveLockfile([wf("ci.yml", ["cy/c1@r"])], m, { maxDepth: 2 });
+    const r = await resolveLockfile([wf("ci.yml", ["cy/c1@r"])], m, { maxDepth: 2, onMaxDepthExceeded: "finding" });
     const f = r.findings.find((x) => x.kind === "max-depth-exceeded")!;
     assert.equal(f.pinKey, "cy/c3@r", "wave 0 (c1) and 1 (c2) resolve; c3 is the frontier");
     assert.match(f.message, /exceeded max depth 2 at cy\/c3@r/);

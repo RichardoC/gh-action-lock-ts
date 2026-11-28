@@ -58,13 +58,16 @@
  *     back-edge so the emitted text still parses through this library's
  *     own parse().
  *   - The depth cap: Go aborts the run with "composite action recursion
- *     exceeded max depth N" keeping partial results; resolveLockfile keeps
- *     partial results and surface the trip TWICE (operator steering): one
- *     `max-depth-exceeded` WARNING finding per unexpanded frontier pin for
- *     machine consumers, plus a single process.emitWarning call (code
- *     GH_ACTION_LOCK_MAX_DEPTH_EXCEEDED, type "GHActionLock") — the
- *     canonical non-fatal Node notification channel, guarded so the pure
- *     core stays loadable outside Node. No console.*, no throw.
+ *     exceeded max depth N" keeping partial results. resolveLockfile defaults
+ *     to an EXPLICIT typed failure now: it throws MaxDepthExceededError
+ *     (the cap + the unexpanded frontier pins) rather than paging through
+ *     soft warnings. Callers who want Go's keep-partial-results leniency
+ *     pass onMaxDepthExceeded: "finding" — then the trip surfaces twice
+ *     (one `max-depth-exceeded` WARNING finding per unexpanded frontier pin
+ *     for machine consumers, plus a single process.emitWarning call, code
+ *     GH_ACTION_LOCK_MAX_DEPTH_EXCEEDED, type "GHActionLock" — the canonical
+ *     non-fatal Node notification channel, guarded so the pure core stays
+ *     loadable outside Node. No console.*, no throw in that mode).
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.MAX_DEPTH_EXCEEDED_WARNING_TYPE = exports.MAX_DEPTH_EXCEEDED_WARNING_CODE = exports.DEFAULT_RESOLVE_CONCURRENCY = exports.DEFAULT_MAX_RECURSION_DEPTH = void 0;
@@ -73,6 +76,7 @@ const pin_ts_1 = require("../pin.js");
 const serialize_ts_1 = require("../serialize.js");
 const uses_ts_1 = require("../uses.js");
 const action_meta_ts_1 = require("../action-meta.js");
+const errors_ts_1 = require("../errors.js");
 const client_ts_1 = require("./client.js");
 /** gh-actions-lock resolver.go DefaultMaxRecursionDepth (10): the runner's composite recursion limit. */
 exports.DEFAULT_MAX_RECURSION_DEPTH = 10;
@@ -168,6 +172,7 @@ async function resolveLockfile(workflows, resolver, opts = {}) {
     };
     return resolveLockfileRun(workflows, resolver, {
         maxDepth,
+        maxDepthPolicy: opts.onMaxDepthExceeded ?? "error",
         concurrency,
         homeHost: opts.homeHost,
         findings,
@@ -178,7 +183,7 @@ async function resolveLockfile(workflows, resolver, opts = {}) {
     });
 }
 async function resolveLockfileRun(workflows, resolver, ctx) {
-    const { maxDepth, concurrency, pushFinding, identityOf, tagOf, branchOf, findings } = ctx;
+    const { maxDepth, maxDepthPolicy, concurrency, pushFinding, identityOf, tagOf, branchOf, findings } = ctx;
     // ── root collection: classify each workflow's raw uses (ExtractActionRefs / Classify) ──
     /** workflow path → direct pin keys (deduped; written sorted). */
     const directLists = new Map();
@@ -447,9 +452,13 @@ async function resolveLockfileRun(workflows, resolver, ctx) {
     let depth = 0;
     while (pending.length > 0) {
         if (depth >= maxDepth) {
-            // resolver.go: "composite action recursion exceeded max depth %d" —
-            // operator steering: never silent — findings + process.emitWarning.
+            // resolver.go: "composite action recursion exceeded max depth %d".
+            // Default policy: an explicit, typed failure — never partial results.
+            // "finding": operator steering — never silent — findings + emitWarning.
             const frontierKeys = [...new Set(pending.map((p) => pinKeyOf(p)))].sort(compareKeys);
+            if (maxDepthPolicy === "error") {
+                throw new errors_ts_1.MaxDepthExceededError(maxDepth, frontierKeys);
+            }
             for (const pinKey of frontierKeys) {
                 const first = pending.find((p) => pinKeyOf(p) === pinKey);
                 pushFinding({

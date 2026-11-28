@@ -57,17 +57,22 @@
  *     back-edge so the emitted text still parses through this library's
  *     own parse().
  *   - The depth cap: Go aborts the run with "composite action recursion
- *     exceeded max depth N" keeping partial results; resolveLockfile keeps
- *     partial results and surface the trip TWICE (operator steering): one
- *     `max-depth-exceeded` WARNING finding per unexpanded frontier pin for
- *     machine consumers, plus a single process.emitWarning call (code
- *     GH_ACTION_LOCK_MAX_DEPTH_EXCEEDED, type "GHActionLock") — the
- *     canonical non-fatal Node notification channel, guarded so the pure
- *     core stays loadable outside Node. No console.*, no throw.
+ *     exceeded max depth N" keeping partial results. resolveLockfile defaults
+ *     to an EXPLICIT typed failure now: it throws MaxDepthExceededError
+ *     (the cap + the unexpanded frontier pins) rather than paging through
+ *     soft warnings. Callers who want Go's keep-partial-results leniency
+ *     pass onMaxDepthExceeded: "finding" — then the trip surfaces twice
+ *     (one `max-depth-exceeded` WARNING finding per unexpanded frontier pin
+ *     for machine consumers, plus a single process.emitWarning call, code
+ *     GH_ACTION_LOCK_MAX_DEPTH_EXCEEDED, type "GHActionLock" — the canonical
+ *     non-fatal Node notification channel, guarded so the pure core stays
+ *     loadable outside Node. No console.*, no throw in that mode).
  */
 import type { WorkflowUses } from "../verify-local.ts";
 import { type SerializableLockfile } from "../serialize.ts";
 import { type GitHubClient } from "./client.ts";
+/** What resolveLockfile does when the composite recursion cap trips. */
+export type MaxDepthPolicy = "error" | "finding";
 /** gh-actions-lock resolver.go DefaultMaxRecursionDepth (10): the runner's composite recursion limit. */
 export declare const DEFAULT_MAX_RECURSION_DEPTH = 10;
 /** Bounded parallel resolver calls (same default width as verify-pins.ts). */
@@ -160,6 +165,14 @@ export interface ResolveLockfileOptions {
      * doc for the dual warning delivery.
      */
     readonly maxDepth?: number;
+    /**
+     * Behavior when the recursion cap trips. "error" (default): throw a typed
+     * MaxDepthExceededError carrying the cap and the unexpanded frontier pins —
+     * an explicit failure, nothing partial escapes. "finding": Go-style leniency —
+     * keep partial results and surface the trip as max-depth-exceeded WARNING
+     * findings plus one process.emitWarning. Default "error".
+     */
+    readonly onMaxDepthExceeded?: MaxDepthPolicy;
     /** Bounded parallel resolver calls; default 5, minimum 1. */
     readonly concurrency?: number;
     /** Home GitHub instance for serialize(); defaults to "github.com". Entries stay on the home host. */

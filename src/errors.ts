@@ -71,6 +71,45 @@ export class LockfileParseError extends Error {
 }
 
 /**
+ * The composite-action recursion cap tripped during resolveLockfile.
+ * Thrown ONLY in the default `onMaxDepthExceeded: "error"` policy; the
+ * "finding" policy downgrades it to warning findings + one emitWarning.
+ * Not part of LockfileErrorCode: resolution failures are not parse failures;
+ * the constant mirrors MAX_DEPTH_EXCEEDED_WARNING_CODE for consistency.
+ */
+export const MAX_DEPTH_EXCEEDED_ERROR_CODE = "GH_ACTION_LOCK_MAX_DEPTH_EXCEEDED";
+
+/**
+ * resolveLockfile failed because the composite-action DAG exceeded
+ * opts.maxDepth. Carries the cap and the frontier pins (sorted, deduplicated)
+ * so consumers can name exactly what went unexpanded.
+ */
+export class MaxDepthExceededError extends Error {
+  /** Fixed string constant: GH_ACTION_LOCK_MAX_DEPTH_EXCEEDED. */
+  readonly code = MAX_DEPTH_EXCEEDED_ERROR_CODE;
+  /** The depth cap that was exceeded (opts.maxDepth, default 10). */
+  readonly maxDepth: number;
+  /** Pin keys queued for expansion when the cap tripped (sorted, unique). */
+  readonly frontierPins: readonly string[];
+  constructor(maxDepth: number, frontierPins: readonly string[], message?: string) {
+    super(
+      message ??
+        `composite action recursion exceeded max depth ${maxDepth} (unexpanded: ${frontierPins.join(
+          ", ",
+        )}); raise opts.maxDepth if the DAG is legitimately deeper, or audit the chain for cycle-like structure`,
+    );
+    this.maxDepth = maxDepth;
+    this.frontierPins = frontierPins;
+    this.name = "MaxDepthExceededError";
+  }
+}
+
+/** Type guard for the resolveLockfile depth-cap error. */
+export function isMaxDepthExceededError(e: unknown): e is MaxDepthExceededError {
+  return e instanceof MaxDepthExceededError;
+}
+
+/**
  * A failure to serialize or otherwise WRITE lockfile-shaped values (invalid
  * digests, control characters, oversized metadata) — thrown by serialize()
  * and the generator. Shares the parse error's shape (code, line, column) so

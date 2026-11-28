@@ -12,7 +12,7 @@
  * - serialized output is byte-deterministic
  */
 export { CLI_NAME, LOCKFILE_PATH, LOCKFILE_VERSION, MAX_PARSE_SIZE, SUPPORTED_LOCKFILE_VERSIONS, defaultPolicy, parse, parseWithPolicy, type Action, type Lockfile, type ParsedLockfile, type VersionPolicy, } from "./lockfile.ts";
-export { LockfileParseError, LockfileSerializeError, isLockfileError, isLockfileParseError, isLockfileSerializeError, type LockfileErrorCode, } from "./errors.ts";
+export { LockfileParseError, LockfileSerializeError, MAX_DEPTH_EXCEEDED_ERROR_CODE, MaxDepthExceededError, isLockfileError, isLockfileParseError, isLockfileSerializeError, isMaxDepthExceededError, type LockfileErrorCode, } from "./errors.ts";
 export { MAX_ACTION_META_SIZE, parseActionMeta, type ActionMeta } from "./action-meta.ts";
 export { canonicalPin, indexKey, isFullSha, isValidRef, parsePin, parsePinV001, pinString, shortSha, type Pin, } from "./pin.ts";
 export { actionRefFullName, actionRefNwo, isLocalReusableWorkflow, parseActionRef, parseReusableWorkflowRef, reusableWorkflowFullName, reusableWorkflowNwo, type ActionRef, type ReusableWorkflowRef, } from "./uses.ts";

@@ -91,9 +91,14 @@ The M2 generator port from `gh actions-lock`'s resolver pipeline
   pinned COMMIT, parsed by `parseActionMeta` (size-capped), nested remote
   `uses:` become lock entries and per-entry `uses:` edges. Depth capped at
   the runner's composite recursion limit (`DEFAULT_MAX_RECURSION_DEPTH`, 10),
-  configurable via `opts.maxDepth`; a cap hit emits a `max-depth-exceeded`
-  finding AND `process.emitWarning` with `code
-  "GH_ACTION_LOCK_MAX_DEPTH_EXCEEDED"` — never a silent truncate.
+  configurable via `opts.maxDepth`. A cap hit **throws the typed
+  `MaxDepthExceededError`** (fields: `maxDepth`, `frontierPins` — the
+  unexpanded chain — and guard `isMaxDepthExceededError`) by default — an
+  explicit failure, never a silent partial result. Callers wanting the
+  upstream CLI's keep-partial-results leniency pass
+  `onMaxDepthExceeded: "finding"`: the trip then emits a
+  `max-depth-exceeded` finding AND `process.emitWarning` with
+  `code "GH_ACTION_LOCK_MAX_DEPTH_EXCEEDED" — the old dual warning.
 - workflow lists stay DIRECT-ONLY (state.go's writer semantics — the
   upstream reader doc comment says "transitive"; trust the writer and the
   producer's own committed lockfile). Reusable workflow calls are pinned at

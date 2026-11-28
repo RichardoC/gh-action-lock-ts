@@ -1,6 +1,6 @@
 {
   "name": "@robosana/gh-action-lock-ts",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Read, verify, and generate GitHub Actions workflow dependency lockfiles (.github/workflows/actions.lock) in TypeScript",
   "license": "MIT",
   "type": "module",

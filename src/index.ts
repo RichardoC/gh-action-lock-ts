@@ -30,9 +30,12 @@ export {
 export {
   LockfileParseError,
   LockfileSerializeError,
+  MAX_DEPTH_EXCEEDED_ERROR_CODE,
+  MaxDepthExceededError,
   isLockfileError,
   isLockfileParseError,
   isLockfileSerializeError,
+  isMaxDepthExceededError,
   type LockfileErrorCode,
 } from "./errors.ts";
 
