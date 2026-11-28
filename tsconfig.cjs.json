@@ -1,13 +1,11 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "module": "node16",
-    "moduleResolution": "node16",
+    "module": "commonjs",
+    "moduleResolution": "bundler",
+    "verbatimModuleSyntax": false,
+    "rootDir": "src",
     "outDir": "dist-cjs",
-    "declaration": true,
-    "sourceMap": false
-  },
-  "exclude": [
-    "test"
-  ]
+    "declaration": true
+  }
 }

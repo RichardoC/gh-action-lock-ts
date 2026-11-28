@@ -1,3 +1,4 @@
+"use strict";
 /**
  * Online pin verification for extension-style use: for every lockfile
  * dependency, re-resolve the recorded ref on GitHub and compare the
@@ -35,7 +36,9 @@
  *     from the repo itself being gone, and a transport GitHub never
  *     answered is marked retryable (checks.ReachabilityUnknown).
  */
-import { isFullSha, parsePin, shortSha } from "../pin.js";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.verifyPins = verifyPins;
+const pin_ts_1 = require("../pin.js");
 /** Maximum simultaneous API dependencies (matches the Go source's bounded pools). */
 const DEFAULT_CONCURRENCY = 5;
 /**
@@ -87,7 +90,7 @@ async function runPool(items, concurrency, work) {
  *     vs. the repo gone are distinguished where possible; transport
  *     errors carry `retryable: true`.
  */
-export async function verifyPins(lockfile, client, opts = {}) {
+async function verifyPins(lockfile, client, opts = {}) {
     const concurrency = Math.max(1, opts.concurrency ?? DEFAULT_CONCURRENCY);
     // Deterministic output order: the entry set is frozen before any I/O.
     const entries = [...lockfile.dependencies.entries()];
@@ -107,14 +110,14 @@ export async function verifyPins(lockfile, client, opts = {}) {
         return p;
     };
     await runPool(entries, concurrency, async ([key, action], index) => {
-        const pin = parsePin(key);
+        const pin = (0, pin_ts_1.parsePin)(key);
         // The parser already rejects unparsable keys; skip defensively.
         if (pin === undefined)
             return;
         const owner = pin.owner;
         const repo = pin.repo;
         const nwo = `${owner}/${repo}`;
-        const isShaKey = isFullSha(pin.ref);
+        const isShaKey = (0, pin_ts_1.isFullSha)(pin.ref);
         // The reference to re-resolve: the recorded body ref for symbolic
         // entries (checks/structural.go rejectKeyRefMismatch keeps it equal to
         // the key), the key SHA itself for full-SHA keys.
@@ -148,7 +151,7 @@ export async function verifyPins(lockfile, client, opts = {}) {
                 repoGone = true;
             }
             const message = isShaKey
-                ? `commit ${shortSha(pin.ref)} does not exist or is not reachable in ${nwo}`
+                ? `commit ${(0, pin_ts_1.shortSha)(pin.ref)} does not exist or is not reachable in ${nwo}`
                 : repoGone
                     ? `${nwo} is missing or not visible to this token`
                     : `ref ${refToResolve} does not exist in ${nwo}`;
@@ -250,7 +253,7 @@ export async function verifyPins(lockfile, client, opts = {}) {
                 pinKey: key,
                 expected: recorded,
                 actual: observed,
-                message: `pin ${key} names commit ${shortSha(pin.ref)} but it resolves to ${shortSha(observed)}`,
+                message: `pin ${key} names commit ${(0, pin_ts_1.shortSha)(pin.ref)} but it resolves to ${(0, pin_ts_1.shortSha)(observed)}`,
                 remediation: "investigate — the ref may be a tag named after a SHA, not the SHA itself",
             });
             return;
@@ -265,7 +268,7 @@ export async function verifyPins(lockfile, client, opts = {}) {
             pinKey: key,
             expected: recorded,
             actual: observed,
-            message: `ref ${refToResolve} now resolves to ${shortSha(observed)}, lockfile pins ${shortSha(recorded)}`,
+            message: `ref ${refToResolve} now resolves to ${(0, pin_ts_1.shortSha)(observed)}, lockfile pins ${(0, pin_ts_1.shortSha)(recorded)}`,
             remediation: "run `gh actions-lock --relock` to refresh the lock entry",
         });
     });
@@ -275,3 +278,4 @@ export async function verifyPins(lockfile, client, opts = {}) {
     const ok = findings.every((f) => f.severity !== "error");
     return { ok, findings };
 }
+//# sourceMappingURL=verify-pins.js.map

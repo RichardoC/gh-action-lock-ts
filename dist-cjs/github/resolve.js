@@ -1,3 +1,4 @@
+"use strict";
 /**
  * The M2 lockfile generator: resolve every `uses:` in the given workflows
  * into a lockfile matching `gh actions-lock`'s dependency DAG
@@ -65,26 +66,29 @@
  *     canonical non-fatal Node notification channel, guarded so the pure
  *     core stays loadable outside Node. No console.*, no throw.
  */
-import { isFullSha, indexKey, shortSha } from "../pin.js";
-import { canonicalRef, serialize } from "../serialize.js";
-import { parseActionRef, parseReusableWorkflowRef } from "../uses.js";
-import { parseActionMeta } from "../action-meta.js";
-import { GitHubClientError } from "./client.js";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.MAX_DEPTH_EXCEEDED_WARNING_TYPE = exports.MAX_DEPTH_EXCEEDED_WARNING_CODE = exports.DEFAULT_RESOLVE_CONCURRENCY = exports.DEFAULT_MAX_RECURSION_DEPTH = void 0;
+exports.resolveLockfile = resolveLockfile;
+const pin_ts_1 = require("../pin.js");
+const serialize_ts_1 = require("../serialize.js");
+const uses_ts_1 = require("../uses.js");
+const action_meta_ts_1 = require("../action-meta.js");
+const client_ts_1 = require("./client.js");
 /** gh-actions-lock resolver.go DefaultMaxRecursionDepth (10): the runner's composite recursion limit. */
-export const DEFAULT_MAX_RECURSION_DEPTH = 10;
+exports.DEFAULT_MAX_RECURSION_DEPTH = 10;
 /** Bounded parallel resolver calls (same default width as verify-pins.ts). */
-export const DEFAULT_RESOLVE_CONCURRENCY = 5;
+exports.DEFAULT_RESOLVE_CONCURRENCY = 5;
 /** process.emitWarning code used when the composite recursion cap trips. */
-export const MAX_DEPTH_EXCEEDED_WARNING_CODE = "GH_ACTION_LOCK_MAX_DEPTH_EXCEEDED";
+exports.MAX_DEPTH_EXCEEDED_WARNING_CODE = "GH_ACTION_LOCK_MAX_DEPTH_EXCEEDED";
 /** process.emitWarning type (warning name) used when the cap trips. */
-export const MAX_DEPTH_EXCEEDED_WARNING_TYPE = "GHActionLock";
+exports.MAX_DEPTH_EXCEEDED_WARNING_TYPE = "GHActionLock";
 /** ghapi.ForActionRef keying: lowercased owner/repo, path and ref preserved. */
 function visitKey(v) {
     return `${v.owner.toLowerCase()}/${v.repo.toLowerCase()}|${v.path}|${v.ref}`;
 }
 /** Pin key at runner-download granularity (canonical OWNER/REPO@REF; SHA already lowered). */
 function pinKeyOf(v) {
-    return indexKey(v.owner, v.repo, v.ref);
+    return (0, pin_ts_1.indexKey)(v.owner, v.repo, v.ref);
 }
 function compareKeys(a, b) {
     return a < b ? -1 : a > b ? 1 : 0;
@@ -101,7 +105,7 @@ function countAt(s) {
     return n;
 }
 function isNetworkError(e) {
-    return e instanceof GitHubClientError && (e.code === "http" || e.code === "network");
+    return e instanceof client_ts_1.GitHubClientError && (e.code === "http" || e.code === "network");
 }
 /** Bounded worker pool (same idiom as verify-pins.ts). */
 async function runPool(items, width, work) {
@@ -130,9 +134,9 @@ async function runPool(items, width, work) {
  * re-ordered to the wave's queue order before children are enqueued, and
  * findings are sorted by (workflowPath, pinKey, kind) at the end.
  */
-export async function resolveLockfile(workflows, resolver, opts = {}) {
-    const maxDepth = Math.max(0, opts.maxDepth ?? DEFAULT_MAX_RECURSION_DEPTH);
-    const concurrency = Math.max(1, opts.concurrency ?? DEFAULT_RESOLVE_CONCURRENCY);
+async function resolveLockfile(workflows, resolver, opts = {}) {
+    const maxDepth = Math.max(0, opts.maxDepth ?? exports.DEFAULT_MAX_RECURSION_DEPTH);
+    const concurrency = Math.max(1, opts.concurrency ?? exports.DEFAULT_RESOLVE_CONCURRENCY);
     const findings = [];
     const pushFinding = (f) => {
         findings.push(f);
@@ -231,19 +235,19 @@ async function resolveLockfileRun(workflows, resolver, ctx) {
                 });
                 continue;
             }
-            const action = parseActionRef(v);
+            const action = (0, uses_ts_1.parseActionRef)(v);
             if (action !== undefined) {
-                const visit = { owner: action.owner, repo: action.repo, path: action.path, ref: canonicalRef(action.ref) };
+                const visit = { owner: action.owner, repo: action.repo, path: action.path, ref: (0, serialize_ts_1.canonicalRef)(action.ref) };
                 direct.add(pinKeyOf(visit));
                 queueRoot(visit, wf.path);
                 continue;
             }
-            const reusable = parseReusableWorkflowRef(v);
+            const reusable = (0, uses_ts_1.parseReusableWorkflowRef)(v);
             if (reusable !== undefined) {
                 // Supervisor-approved divergence from upstream #179: pin remote
                 // reusable workflow calls at OWNER/REPO@REF (workflow-file path
                 // dropped), matching the committed verifyLocalCoverage contract.
-                const visit = { owner: reusable.owner, repo: reusable.repo, path: "", ref: canonicalRef(reusable.ref) };
+                const visit = { owner: reusable.owner, repo: reusable.repo, path: "", ref: (0, serialize_ts_1.canonicalRef)(reusable.ref) };
                 direct.add(pinKeyOf(visit));
                 queueRoot(visit, wf.path);
                 continue;
@@ -303,8 +307,8 @@ async function resolveLockfileRun(workflows, resolver, ctx) {
             if (resolved === undefined) {
                 // graphql_action_files.go parseActionFileResponse RefNotFoundError wording.
                 let message;
-                if (isFullSha(p.ref)) {
-                    message = `commit ${shortSha(p.ref)} does not exist or is not reachable in ${nwo}`;
+                if ((0, pin_ts_1.isFullSha)(p.ref)) {
+                    message = `commit ${(0, pin_ts_1.shortSha)(p.ref)} does not exist or is not reachable in ${nwo}`;
                 }
                 else if (/^[0-9a-fA-F]+$/.test(p.ref)) {
                     message = `version "${p.ref}" does not resolve — if this is a commit, use the full 40-character SHA`;
@@ -334,7 +338,7 @@ async function resolveLockfileRun(workflows, resolver, ctx) {
             commit = resolved.commit;
         }
         // Manifest, always at the COMMIT, never a moving ref (discovery.go FetchRef).
-        const atCommit = canonicalRef(commit);
+        const atCommit = (0, serialize_ts_1.canonicalRef)(commit);
         let manifest;
         try {
             manifest =
@@ -363,7 +367,7 @@ async function resolveLockfileRun(workflows, resolver, ctx) {
         let manifestUses;
         if (manifest !== undefined) {
             try {
-                const meta = parseActionMeta(manifest);
+                const meta = (0, action_meta_ts_1.parseActionMeta)(manifest);
                 if ("invalid" in meta) {
                     // Go: CompositeUses returns no uses on a parse failure; warn here.
                     pushFinding({
@@ -396,8 +400,8 @@ async function resolveLockfileRun(workflows, resolver, ctx) {
         // Entry ref (state.go Set): symbolic pins record the ref as written;
         // bare-SHA pins record the discovered tag, then branch (ReverseLookup).
         let entryRef;
-        if (isFullSha(p.ref)) {
-            const sha = canonicalRef(p.ref);
+        if ((0, pin_ts_1.isFullSha)(p.ref)) {
+            const sha = (0, serialize_ts_1.canonicalRef)(p.ref);
             let tag;
             let branch;
             try {
@@ -416,7 +420,7 @@ async function resolveLockfileRun(workflows, resolver, ctx) {
                     severity: "warning",
                     pinKey,
                     workflowPath: p.workflowPath,
-                    message: `lock entry for ${pinKey} records ref ${shortSha(sha)}, a commit SHA rather than the tag or branch it was taken from; the Actions backend rejects this pin`,
+                    message: `lock entry for ${pinKey} records ref ${(0, pin_ts_1.shortSha)(sha)}, a commit SHA rather than the tag or branch it was taken from; the Actions backend rejects this pin`,
                     remediation: "pin `uses:` at the tag or branch this commit came from (find it in the upstream repository), then rerun",
                 });
             }
@@ -544,9 +548,9 @@ async function resolveLockfileRun(workflows, resolver, ctx) {
                     });
                     continue;
                 }
-                const child = parseActionRef(use);
+                const child = (0, uses_ts_1.parseActionRef)(use);
                 if (child !== undefined) {
-                    const visit = { owner: child.owner, repo: child.repo, path: child.path, ref: canonicalRef(child.ref) };
+                    const visit = { owner: child.owner, repo: child.repo, path: child.path, ref: (0, serialize_ts_1.canonicalRef)(child.ref) };
                     const childPinKey = pinKeyOf(visit);
                     // Skip the same-tarball self edge; still visit the sub-action.
                     if (childPinKey !== outcome.pinKey)
@@ -556,7 +560,7 @@ async function resolveLockfileRun(workflows, resolver, ctx) {
                 }
                 // uses.Classify Invalid at step level (problemStepWF / malformed) —
                 // MalformedNestedRefError: never skipped, the workflow would lock without it.
-                const reusable = parseReusableWorkflowRef(use);
+                const reusable = (0, uses_ts_1.parseReusableWorkflowRef)(use);
                 pushFinding({
                     kind: "invalid-uses",
                     severity: "error",
@@ -595,7 +599,7 @@ async function resolveLockfileRun(workflows, resolver, ctx) {
         workflowOut.set(path, directPins);
     }
     const lockfile = { dependencies, workflows: workflowOut };
-    const text = serialize(lockfile, { homeHost: ctx.homeHost });
+    const text = (0, serialize_ts_1.serialize)(lockfile, { homeHost: ctx.homeHost });
     findings.sort((a, b) => compareKeys(a.workflowPath ?? "", b.workflowPath ?? "") ||
         compareKeys(a.pinKey ?? "", b.pinKey ?? "") ||
         compareKeys(a.kind, b.kind));
@@ -636,8 +640,8 @@ function emitMaxDepthWarning(pinKeys, maxDepth) {
         const first = pinKeys.slice(0, 3).join(", ");
         const more = pinKeys.length > 3 ? ` (+${pinKeys.length - 3} more)` : "";
         process.emitWarning(`${head} at ${first}${more}; entries beyond the cap are omitted`, {
-            code: MAX_DEPTH_EXCEEDED_WARNING_CODE,
-            type: MAX_DEPTH_EXCEEDED_WARNING_TYPE,
+            code: exports.MAX_DEPTH_EXCEEDED_WARNING_CODE,
+            type: exports.MAX_DEPTH_EXCEEDED_WARNING_TYPE,
             detail: `unexpanded pins: ${pinKeys.join(", ")}`,
         });
     }
@@ -703,3 +707,4 @@ function breakCycles(dependencies, pushFinding) {
         color.clear();
     }
 }
+//# sourceMappingURL=resolve.js.map

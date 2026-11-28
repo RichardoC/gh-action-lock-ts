@@ -1,3 +1,4 @@
+"use strict";
 /**
  * Pin keys, ported from `github/actions-lockfile` go/pkg/lockfile/pin.go (MIT).
  *
@@ -6,9 +7,18 @@
  * Sub-action paths (e.g. the save in actions/cache/save@v4) are not part of
  * the serialized pin-key form.
  */
-import { splitNwo } from "./nwo.js";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.canonicalPin = canonicalPin;
+exports.pinString = pinString;
+exports.indexKey = indexKey;
+exports.parsePin = parsePin;
+exports.isFullSha = isFullSha;
+exports.shortSha = shortSha;
+exports.isValidRef = isValidRef;
+exports.parsePinV001 = parsePinV001;
+const nwo_ts_1 = require("./nwo.js");
 /** Copy of `p` with owner and repo lowercased. */
-export function canonicalPin(p) {
+function canonicalPin(p) {
     const owner = p.owner.toLowerCase();
     const repo = p.repo.toLowerCase();
     return { nwo: `${owner}/${repo}`, owner, repo, ref: p.ref };
@@ -17,12 +27,12 @@ export function canonicalPin(p) {
  * Canonical pin form "OWNER/REPO@REF".
  * This doubles as the actions-map key in the lockfile.
  */
-export function pinString(p) {
+function pinString(p) {
     const c = canonicalPin(p);
     return `${c.nwo}@${c.ref}`;
 }
 /** Normalized lookup key for a dependency entry: "OWNER/REPO@REF". */
-export function indexKey(owner, repo, ref) {
+function indexKey(owner, repo, ref) {
     return pinString({ nwo: `${owner}/${repo}`, owner, repo, ref });
 }
 /**
@@ -31,7 +41,7 @@ export function indexKey(owner, repo, ref) {
  * (e.g. "owner/repo/sub@ref"), which the repo-scoped grammar rejects.
  * On success owner and repo are lowercased; ref preserves source casing.
  */
-export function parsePin(s) {
+function parsePin(s) {
     const atIdx = s.indexOf("@");
     if (atIdx <= 0 || atIdx === s.length - 1)
         return undefined;
@@ -40,7 +50,7 @@ export function parsePin(s) {
     // Repo-scoped grammar: reject sub-action paths in the repo portion.
     if (countSlashes(repoPath) !== 1)
         return undefined;
-    const nwo = splitNwo(repoPath);
+    const nwo = (0, nwo_ts_1.splitNwo)(repoPath);
     if (nwo === undefined)
         return undefined;
     if (!isValidRef(ref))
@@ -58,7 +68,7 @@ function countSlashes(s) {
  * True when `s` looks like a full commit hash (SHA-1 or SHA-256).
  * Callers use this to distinguish bare-SHA `uses:` refs from symbolic refs.
  */
-export function isFullSha(s) {
+function isFullSha(s) {
     if (s.length !== 40 && s.length !== 64)
         return false;
     for (let i = 0; i < s.length; i++) {
@@ -72,7 +82,7 @@ export function isFullSha(s) {
     return true;
 }
 /** First 12 characters of a SHA, or the full string if shorter. */
-export function shortSha(s) {
+function shortSha(s) {
     return s.length <= 12 ? s : s.slice(0, 12);
 }
 /**
@@ -94,7 +104,7 @@ function looksLikeAlgoHex(s) {
     return /^[0-9a-f]+$/.test(hex);
 }
 /** The ref (the part after @) must be non-empty and without colons. */
-export function isValidRef(ref) {
+function isValidRef(ref) {
     if (ref === "")
         return false;
     return !ref.includes(":");
@@ -104,7 +114,7 @@ export function isValidRef(ref) {
  * "OWNER/REPO@REF" form (some v0.0.1 lockfiles used tags without the digest
  * suffix). Ported from compat.go's parsePinV001.
  */
-export function parsePinV001(s) {
+function parsePinV001(s) {
     const atIdx = s.indexOf("@");
     if (atIdx <= 0 || atIdx === s.length - 1)
         return undefined;
@@ -112,7 +122,7 @@ export function parsePinV001(s) {
     const refAndMaybeSuffix = s.slice(atIdx + 1);
     if (countSlashes(repoPath) !== 1)
         return undefined;
-    const nwo = splitNwo(repoPath);
+    const nwo = (0, nwo_ts_1.splitNwo)(repoPath);
     if (nwo === undefined)
         return undefined;
     // Strip the optional :algo-hex suffix.
@@ -128,3 +138,4 @@ export function parsePinV001(s) {
         return undefined;
     return canonicalPin({ nwo: `${nwo.owner}/${nwo.repo}`, owner: nwo.owner, repo: nwo.repo, ref });
 }
+//# sourceMappingURL=pin.js.map

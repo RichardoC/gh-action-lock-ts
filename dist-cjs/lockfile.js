@@ -1,3 +1,4 @@
+"use strict";
 /**
  * Lockfile reading: parsing, validation, canonicalization, and compatibility,
  * ported from `github/actions-lockfile` go/pkg/lockfile/{lockfile,compat}.go (MIT).
@@ -13,37 +14,42 @@
  *   owner/repo) so lookups by pin text are casing-agnostic. Workflow path
  *   keys are not canonicalized — file paths are case-sensitive.
  */
-import { isMap, isScalar, isSeq, LineCounter, parseDocument, Scalar, YAMLMap, YAMLSeq, } from "yaml";
-import { LockfileParseError } from "./errors.js";
-import { isFullSha, parsePin, parsePinV001, pinString, shortSha } from "./pin.js";
-import { bestRef, isValidAlgoHex } from "./ref.js";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.MAX_PARSE_SIZE = exports.CLI_NAME = exports.LOCKFILE_PATH = exports.SUPPORTED_LOCKFILE_VERSIONS = exports.LOCKFILE_VERSION = void 0;
+exports.defaultPolicy = defaultPolicy;
+exports.parse = parse;
+exports.parseWithPolicy = parseWithPolicy;
+const yaml_1 = require("yaml");
+const errors_ts_1 = require("./errors.js");
+const pin_ts_1 = require("./pin.js");
+const ref_ts_1 = require("./ref.js");
 /** Latest lockfile schema version this library writes/normalizes to. */
-export const LOCKFILE_VERSION = "v0.0.3";
+exports.LOCKFILE_VERSION = "v0.0.3";
 /** All schema versions the reader accepts, oldest → newest. */
-export const SUPPORTED_LOCKFILE_VERSIONS = ["v0.0.1", "v0.0.2", "v0.0.3"];
+exports.SUPPORTED_LOCKFILE_VERSIONS = ["v0.0.1", "v0.0.2", "v0.0.3"];
 /** Canonical repo-relative location of the dependency lockfile. */
-export const LOCKFILE_PATH = ".github/workflows/actions.lock";
+exports.LOCKFILE_PATH = ".github/workflows/actions.lock";
 /** Canonical name of the CLI extension that manages lockfiles. */
-export const CLI_NAME = "gh actions-lock";
+exports.CLI_NAME = "gh actions-lock";
 /** Maximum input size parse() accepts (DoS guard). 1 MiB. */
-export const MAX_PARSE_SIZE = 1 << 20;
+exports.MAX_PARSE_SIZE = 1 << 20;
 /** Policy accepting all versions this library can parse, oldest → latest. */
-export function defaultPolicy() {
+function defaultPolicy() {
     return {
-        min: SUPPORTED_LOCKFILE_VERSIONS[0],
-        max: SUPPORTED_LOCKFILE_VERSIONS[SUPPORTED_LOCKFILE_VERSIONS.length - 1],
+        min: exports.SUPPORTED_LOCKFILE_VERSIONS[0],
+        max: exports.SUPPORTED_LOCKFILE_VERSIONS[exports.SUPPORTED_LOCKFILE_VERSIONS.length - 1],
     };
 }
 function parseTree(contents) {
-    const lc = new LineCounter();
-    const doc = parseDocument(contents, { lineCounter: lc, uniqueKeys: false });
+    const lc = new yaml_1.LineCounter();
+    const doc = (0, yaml_1.parseDocument)(contents, { lineCounter: lc, uniqueKeys: false });
     // With uniqueKeys disabled we own duplicate-key handling entirely: the
     // dependencies map gets a domain-specific positioned error (like the Go
     // reference), everything else a generic one during decode (also matching
     // yaml.v3's Decode behavior).
     const first = doc.errors[0];
     if (first !== undefined) {
-        throw new LockfileParseError("LOCKFILE_YAML", first.message, {
+        throw new errors_ts_1.LockfileParseError("LOCKFILE_YAML", first.message, {
             ...offsetPos(lc.lineStarts, Array.isArray(first.pos) ? (first.pos[0] ?? -1) : -1),
             cause: first,
         });
@@ -72,24 +78,24 @@ function posOf(tree, node) {
     return offsetPos(tree.lineStarts, typeof start === "number" ? start : -1);
 }
 function mapOf(node) {
-    return isMap(node) ? node : undefined;
+    return (0, yaml_1.isMap)(node) ? node : undefined;
 }
 function entryOf(m, key) {
     if (!m)
         return undefined;
     // First match wins at this layer; duplicates are reported separately.
     for (const pair of m.items) {
-        if (isScalar(pair.key) && String(pair.key.value) === key)
+        if ((0, yaml_1.isScalar)(pair.key) && String(pair.key.value) === key)
             return pair;
     }
     return undefined;
 }
 /** Node's scalar text for messages; "" when not a scalar with a string-ish value. */
 function scalarText(node) {
-    return isScalar(node) ? String(node.value ?? "") : "";
+    return (0, yaml_1.isScalar)(node) ? String(node.value ?? "") : "";
 }
 function isNull(node) {
-    return isScalar(node) && node.value === null;
+    return (0, yaml_1.isScalar)(node) && node.value === null;
 }
 // ── Public API ───────────────────────────────────────────────────────────────
 /**
@@ -105,22 +111,22 @@ function isNull(node) {
  * returned). Omit it to validate every entry — the right choice for
  * whole-file tooling.
  */
-export function parse(contents, ...paths) {
+function parse(contents, ...paths) {
     return parseWithPolicy(contents, defaultPolicy(), ...paths);
 }
 /** Like parse(), but enforces version bounds [policy.min, policy.max] inclusive. */
-export function parseWithPolicy(contents, policy, ...paths) {
+function parseWithPolicy(contents, policy, ...paths) {
     if (typeof contents !== "string") {
-        throw new LockfileParseError("LOCKFILE_YAML", "lockfile contents must be a string");
+        throw new errors_ts_1.LockfileParseError("LOCKFILE_YAML", "lockfile contents must be a string");
     }
     // Go compares byte length; only pay for the byte count when chars alone
     // leave enough headroom for multi-byte UTF-8 to cross the threshold.
     let bytes = contents.length;
-    if (contents.length > MAX_PARSE_SIZE / 4) {
+    if (contents.length > exports.MAX_PARSE_SIZE / 4) {
         bytes = new TextEncoder().encode(contents).length;
     }
-    if (bytes > MAX_PARSE_SIZE) {
-        throw new LockfileParseError("LOCKFILE_TOO_LARGE", `lockfile too large: ${bytes} bytes (max ${MAX_PARSE_SIZE})`);
+    if (bytes > exports.MAX_PARSE_SIZE) {
+        throw new errors_ts_1.LockfileParseError("LOCKFILE_TOO_LARGE", `lockfile too large: ${bytes} bytes (max ${exports.MAX_PARSE_SIZE})`);
     }
     const tree = parseTree(contents);
     const root = mapOf(tree.root);
@@ -133,7 +139,7 @@ export function parseWithPolicy(contents, policy, ...paths) {
     const dependencies = readDependencies(tree, root);
     const f = { version, dependencies, workflows };
     if (version === "") {
-        throw new LockfileParseError("LOCKFILE_MISSING_VERSION", "dependency lockfile version is required", {
+        throw new errors_ts_1.LockfileParseError("LOCKFILE_MISSING_VERSION", "dependency lockfile version is required", {
             ...posOf(tree, root),
         });
     }
@@ -154,14 +160,14 @@ export function parseWithPolicy(contents, policy, ...paths) {
     }
     const cycle = detectUsesCycle(f);
     if (cycle !== undefined) {
-        throw new LockfileParseError("LOCKFILE_USES_CYCLE", `uses cycle detected at dependency "${cycle}"`, {
+        throw new errors_ts_1.LockfileParseError("LOCKFILE_USES_CYCLE", `uses cycle detected at dependency "${cycle}"`, {
             ...keyPositionOf(tree, root, ["dependencies", cycle]),
         });
     }
     // Normalize to the latest version: the in-memory lockfile always
     // represents the current schema regardless of what was on disk.
     return {
-        version: LOCKFILE_VERSION,
+        version: exports.LOCKFILE_VERSION,
         dependencies: f.dependencies,
         workflows: f.workflows,
         position: (...path) => positionAlong(tree, root, path, false),
@@ -172,7 +178,7 @@ export function parseWithPolicy(contents, policy, ...paths) {
 function positionedFail(tree, root, section, failure) {
     if (failure !== undefined) {
         const pos = keyPositionOf(tree, root, [section, failure.key]);
-        throw new LockfileParseError("LOCKFILE_INVALID_PIN", failure.message, pos);
+        throw new errors_ts_1.LockfileParseError("LOCKFILE_INVALID_PIN", failure.message, pos);
     }
 }
 function keyPositionOf(tree, root, path) {
@@ -199,12 +205,12 @@ function positionAlong(tree, root, path, wantKey) {
 }
 // ── Decode helpers ────────────────────────────────────────────────────────────
 function decodeError(tree, node, into) {
-    return new LockfileParseError("LOCKFILE_YAML", `cannot unmarshal into ${into}`, posOf(tree, node));
+    return new errors_ts_1.LockfileParseError("LOCKFILE_YAML", `cannot unmarshal into ${into}`, posOf(tree, node));
 }
 function readVersion(tree, root) {
     const entry = root ? entryOf(root, "version") : undefined;
     const node = entry?.value;
-    if (!isScalar(node) || isNull(node))
+    if (!(0, yaml_1.isScalar)(node) || isNull(node))
         return "";
     if (typeof node.value !== "string")
         throw decodeError(tree, node, "string");
@@ -223,15 +229,15 @@ function readWorkflows(tree, root) {
     }
     rejectDuplicateKeys(tree, map, "workflows");
     for (const pair of map.items) {
-        if (!isScalar(pair.key) || typeof pair.key.value !== "string") {
+        if (!(0, yaml_1.isScalar)(pair.key) || typeof pair.key.value !== "string") {
             throw decodeError(tree, pair.key, "string");
         }
         const key = pair.key.value;
         const value = pair.value;
         const pins = [];
-        if (isSeq(value)) {
+        if ((0, yaml_1.isSeq)(value)) {
             for (const item of value.items) {
-                if (!isScalar(item) || typeof item.value !== "string")
+                if (!(0, yaml_1.isScalar)(item) || typeof item.value !== "string")
                     throw decodeError(tree, item, "string");
                 pins.push(item.value);
             }
@@ -256,7 +262,7 @@ function readDependencies(tree, root) {
         throw decodeError(tree, entry.value, "map");
     }
     for (const pair of map.items) {
-        if (!isScalar(pair.key) || typeof pair.key.value !== "string") {
+        if (!(0, yaml_1.isScalar)(pair.key) || typeof pair.key.value !== "string") {
             throw decodeError(tree, pair.key, "string");
         }
         const key = pair.key.value;
@@ -264,18 +270,18 @@ function readDependencies(tree, root) {
         // Unknown fields (incl. v0.0.1 tag/branch) are dropped here, exactly as
         // Go's struct decode does; the version-scoped validator rejects them.
         const action = {};
-        if (isMap(value)) {
+        if ((0, yaml_1.isMap)(value)) {
             for (const field of value.items) {
-                if (!isScalar(field.key) || typeof field.key.value !== "string") {
+                if (!(0, yaml_1.isScalar)(field.key) || typeof field.key.value !== "string") {
                     throw decodeError(tree, field.key, "string");
                 }
                 const name = field.key.value;
                 const fv = field.value;
                 if (name === "uses") {
                     const uses = [];
-                    if (isSeq(fv)) {
+                    if ((0, yaml_1.isSeq)(fv)) {
                         for (const item of fv.items) {
-                            if (!isScalar(item) || typeof item.value !== "string")
+                            if (!(0, yaml_1.isScalar)(item) || typeof item.value !== "string")
                                 throw decodeError(tree, item, "string");
                             uses.push(item.value);
                         }
@@ -286,7 +292,7 @@ function readDependencies(tree, root) {
                     action.uses = uses;
                 }
                 else if (name === "owner_id" || name === "repo_id") {
-                    if (isScalar(fv) && typeof fv.value === "number") {
+                    if ((0, yaml_1.isScalar)(fv) && typeof fv.value === "number") {
                         const n = fv.value;
                         if (!Number.isSafeInteger(n))
                             throw decodeError(tree, fv, "int");
@@ -300,7 +306,7 @@ function readDependencies(tree, root) {
                     }
                 }
                 else if (name === "hostname" || name === "ref" || name === "commit") {
-                    if (isScalar(fv) && typeof fv.value === "string") {
+                    if ((0, yaml_1.isScalar)(fv) && typeof fv.value === "string") {
                         action[name] = fv.value;
                     }
                     else if (!isNull(fv)) {
@@ -325,11 +331,11 @@ function rejectDuplicateKeys(tree, map, what) {
         return;
     const seen = new Set();
     for (const pair of map.items) {
-        if (!isScalar(pair.key))
+        if (!(0, yaml_1.isScalar)(pair.key))
             continue;
         const value = String(pair.key.value ?? "");
         if (seen.has(value)) {
-            throw new LockfileParseError("LOCKFILE_DUPLICATE_KEY", `mapping key "${value}" already defined in ${what}`, posOf(tree, pair.key));
+            throw new errors_ts_1.LockfileParseError("LOCKFILE_DUPLICATE_KEY", `mapping key "${value}" already defined in ${what}`, posOf(tree, pair.key));
         }
         seen.add(value);
     }
@@ -347,12 +353,12 @@ function rejectDuplicateDependencyKeys(tree, root) {
     const seen = new Map();
     for (const pair of deps.items) {
         const k = pair.key;
-        if (!isScalar(k) || typeof k.value !== "string")
+        if (!(0, yaml_1.isScalar)(k) || typeof k.value !== "string")
             continue;
         const value = k.value;
         const first = seen.get(value);
         if (first !== undefined) {
-            throw new LockfileParseError("LOCKFILE_DUPLICATE_KEY", `duplicate dependency key "${value}" in lockfile dependencies (first defined at line ${first})`, posOf(tree, k));
+            throw new errors_ts_1.LockfileParseError("LOCKFILE_DUPLICATE_KEY", `duplicate dependency key "${value}" in lockfile dependencies (first defined at line ${first})`, posOf(tree, k));
         }
         seen.set(value, posOf(tree, k).line);
     }
@@ -361,7 +367,7 @@ function rejectDuplicateDependencyKeys(tree, root) {
 const canonicalHostnameRe = /^(github\.com|[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.ghe\.com)$/;
 const schemaVersionRe = /^v?(\d+)\.(\d+)\.(\d+)$/;
 function isKnownVersion(v) {
-    return SUPPORTED_LOCKFILE_VERSIONS.includes(v);
+    return exports.SUPPORTED_LOCKFILE_VERSIONS.includes(v);
 }
 /** True when `actual` is well-formed and strictly greater than `supported`. */
 function isFutureVersion(actual, supported) {
@@ -391,17 +397,17 @@ function checkVersionPolicy(tree, version, policy, root) {
     void root;
     if (!isKnownVersion(version)) {
         if (isFutureVersion(version, policy.max)) {
-            throw new LockfileParseError("LOCKFILE_FUTURE_VERSION", `lockfile version ${version} is newer than this binary supports (${policy.max}); ` +
+            throw new errors_ts_1.LockfileParseError("LOCKFILE_FUTURE_VERSION", `lockfile version ${version} is newer than this binary supports (${policy.max}); ` +
                 `upgrade the tool that reads this lockfile to a build that supports ${version}`);
         }
-        throw new LockfileParseError("LOCKFILE_UNKNOWN_VERSION", `unsupported dependency lockfile version "${version}"`);
+        throw new errors_ts_1.LockfileParseError("LOCKFILE_UNKNOWN_VERSION", `unsupported dependency lockfile version "${version}"`);
     }
     if (versionLessThan(version, policy.min)) {
-        throw new LockfileParseError("LOCKFILE_UNSUPPORTED_VERSION", `lockfile version ${version} is older than this consumer supports (minimum ${policy.min}); ` +
+        throw new errors_ts_1.LockfileParseError("LOCKFILE_UNSUPPORTED_VERSION", `lockfile version ${version} is older than this consumer supports (minimum ${policy.min}); ` +
             `regenerate the lockfile with a newer CLI`);
     }
     if (versionLessThan(policy.max, version)) {
-        throw new LockfileParseError("LOCKFILE_FUTURE_VERSION", `lockfile version ${version} is newer than this consumer supports (maximum ${policy.max}); ` +
+        throw new errors_ts_1.LockfileParseError("LOCKFILE_FUTURE_VERSION", `lockfile version ${version} is newer than this consumer supports (maximum ${policy.max}); ` +
             `upgrade the tool that reads this lockfile`);
     }
 }
@@ -426,7 +432,7 @@ function validateKnownFieldsVersioned(tree, f, paths, version) {
     for (const pair of root.items) {
         const value = scalarText(pair.key);
         if (!allowedFileKeys.has(value)) {
-            throw new LockfileParseError("LOCKFILE_UNKNOWN_FILE_FIELD", `unknown lockfile field "${value}"`, posOf(tree, pair.key));
+            throw new errors_ts_1.LockfileParseError("LOCKFILE_UNKNOWN_FILE_FIELD", `unknown lockfile field "${value}"`, posOf(tree, pair.key));
         }
     }
     const depsEntry = entryOf(root, "dependencies");
@@ -442,20 +448,20 @@ function validateKnownFieldsVersioned(tree, f, paths, version) {
             continue;
         const actionMap = mapOf(pair.value);
         if (!actionMap) {
-            throw new LockfileParseError("LOCKFILE_NOT_A_MAPPING", `action metadata for dependency "${pinKey}" must be a mapping`, posOf(tree, pair.value));
+            throw new errors_ts_1.LockfileParseError("LOCKFILE_NOT_A_MAPPING", `action metadata for dependency "${pinKey}" must be a mapping`, posOf(tree, pair.value));
         }
         scopedDuplicateFields(tree, actionMap, pinKey);
         const present = new Set();
         for (const field of actionMap.items) {
             const name = scalarText(field.key);
             if (!allowed.has(name)) {
-                throw new LockfileParseError("LOCKFILE_UNKNOWN_ACTION_FIELD", `unknown action field "${name}" for dependency "${pinKey}"`, posOf(tree, field.key));
+                throw new errors_ts_1.LockfileParseError("LOCKFILE_UNKNOWN_ACTION_FIELD", `unknown action field "${name}" for dependency "${pinKey}"`, posOf(tree, field.key));
             }
             present.add(name);
         }
         for (const req of required) {
             if (!present.has(req)) {
-                throw new LockfileParseError("LOCKFILE_MISSING_ACTION_FIELD", `missing required action field "${req}" for dependency "${pinKey}"`, posOf(tree, pair.key));
+                throw new errors_ts_1.LockfileParseError("LOCKFILE_MISSING_ACTION_FIELD", `missing required action field "${req}" for dependency "${pinKey}"`, posOf(tree, pair.key));
             }
         }
         rejectZeroValues(tree, actionMap, pinKey);
@@ -495,20 +501,20 @@ function scopedDependencyPins(f, paths, version) {
     return inScope;
 }
 function canonicalPinForVersion(value, version) {
-    const pin = version === "v0.0.1" ? parsePinV001(value) : parsePin(value);
-    return pin !== undefined ? pinString(pin) : value;
+    const pin = version === "v0.0.1" ? (0, pin_ts_1.parsePinV001)(value) : (0, pin_ts_1.parsePin)(value);
+    return pin !== undefined ? (0, pin_ts_1.pinString)(pin) : value;
 }
 function rejectZeroValues(tree, actionMap, dep) {
     for (const field of actionMap.items) {
         const name = scalarText(field.key);
         const val = field.value;
-        if (name === "hostname" && (!isScalar(val) || typeof val.value !== "string")) {
-            throw new LockfileParseError("LOCKFILE_INVALID_FIELD_VALUE", `action field "hostname" must be a string for dependency "${dep}"`, posOf(tree, val));
+        if (name === "hostname" && (!(0, yaml_1.isScalar)(val) || typeof val.value !== "string")) {
+            throw new errors_ts_1.LockfileParseError("LOCKFILE_INVALID_FIELD_VALUE", `action field "hostname" must be a string for dependency "${dep}"`, posOf(tree, val));
         }
         if (nonEmptyStringKeys.has(name) && scalarText(val) === "" && !isNull(val)) {
             if (name === "hostname" && isNull(val))
                 continue;
-            throw new LockfileParseError("LOCKFILE_EMPTY_FIELD", `action field "${name}" must not be empty for dependency "${dep}"`, posOf(tree, val));
+            throw new errors_ts_1.LockfileParseError("LOCKFILE_EMPTY_FIELD", `action field "${name}" must not be empty for dependency "${dep}"`, posOf(tree, val));
         }
         if ((name === "hostname" || name === "ref" || name === "commit") && isNull(val)) {
             // null values decode to absent/zero Go values; the required check (via
@@ -516,24 +522,24 @@ function rejectZeroValues(tree, actionMap, dep) {
             continue;
         }
         if (name === "hostname" && !canonicalHostnameRe.test(scalarText(val))) {
-            throw new LockfileParseError("LOCKFILE_INVALID_FIELD_VALUE", `action field "hostname" must be "github.com" or a lowercase canonical GHE tenant hostname for dependency "${dep}", got "${scalarText(val)}"`, posOf(tree, val));
+            throw new errors_ts_1.LockfileParseError("LOCKFILE_INVALID_FIELD_VALUE", `action field "hostname" must be "github.com" or a lowercase canonical GHE tenant hostname for dependency "${dep}", got "${scalarText(val)}"`, posOf(tree, val));
         }
         if (name === "commit" && !isNull(val)) {
             const value = scalarText(val);
-            if (value !== "" && !isValidAlgoHex(value)) {
-                throw new LockfileParseError("LOCKFILE_INVALID_FIELD_VALUE", `action field "commit" must be an algo-hex digest (e.g. "sha1-abc...") for dependency "${dep}", got "${value}"`, posOf(tree, val));
+            if (value !== "" && !(0, ref_ts_1.isValidAlgoHex)(value)) {
+                throw new errors_ts_1.LockfileParseError("LOCKFILE_INVALID_FIELD_VALUE", `action field "commit" must be an algo-hex digest (e.g. "sha1-abc...") for dependency "${dep}", got "${value}"`, posOf(tree, val));
             }
         }
         if (positiveIntKeys.has(name)) {
-            const n = isScalar(val) ? Number(val.value) : NaN;
+            const n = (0, yaml_1.isScalar)(val) ? Number(val.value) : NaN;
             if (!Number.isSafeInteger(n) || n <= 0) {
-                throw new LockfileParseError("LOCKFILE_INVALID_FIELD_VALUE", `action field "${name}" must be a positive integer for dependency "${dep}"`, posOf(tree, val));
+                throw new errors_ts_1.LockfileParseError("LOCKFILE_INVALID_FIELD_VALUE", `action field "${name}" must be a positive integer for dependency "${dep}"`, posOf(tree, val));
             }
         }
     }
 }
 function rejectKeyRefMismatch(tree, actionMap, pinKeyRaw) {
-    const pin = parsePin(pinKeyRaw);
+    const pin = (0, pin_ts_1.parsePin)(pinKeyRaw);
     if (!pin)
         return;
     for (const field of actionMap.items) {
@@ -543,15 +549,15 @@ function rejectKeyRefMismatch(tree, actionMap, pinKeyRaw) {
         if (value !== "" && value !== pin.ref) {
             // When the pin key ref is a full SHA, the body ref is the discovered
             // symbolic ref (tag/branch) — mismatch is expected.
-            if (isFullSha(pin.ref))
+            if ((0, pin_ts_1.isFullSha)(pin.ref))
                 continue;
-            throw new LockfileParseError("LOCKFILE_KEY_REF_MISMATCH", `action body ref "${value}" does not match pin key ref "${pin.ref}" for dependency "${pinKeyRaw}"`, posOf(tree, field.value));
+            throw new errors_ts_1.LockfileParseError("LOCKFILE_KEY_REF_MISMATCH", `action body ref "${value}" does not match pin key ref "${pin.ref}" for dependency "${pinKeyRaw}"`, posOf(tree, field.value));
         }
     }
 }
 function rejectFullShaCommitMismatch(tree, actionMap, pinKeyRaw) {
-    const pin = parsePin(pinKeyRaw);
-    if (!pin || !isFullSha(pin.ref))
+    const pin = (0, pin_ts_1.parsePin)(pinKeyRaw);
+    if (!pin || !(0, pin_ts_1.isFullSha)(pin.ref))
         return;
     for (const field of actionMap.items) {
         if (scalarText(field.key) !== "commit")
@@ -564,7 +570,7 @@ function rejectFullShaCommitMismatch(tree, actionMap, pinKeyRaw) {
             return; // malformed; digest check reports
         const commitHex = value.slice(dashIdx + 1).toLowerCase();
         if (pin.ref.toLowerCase() !== commitHex) {
-            throw new LockfileParseError("LOCKFILE_COMMIT_SHA_MISMATCH", `pin key ref is a full SHA (${shortSha(pin.ref)}) but commit digest "${value}" does not match for dependency "${pinKeyRaw}"`, posOf(tree, field.value));
+            throw new errors_ts_1.LockfileParseError("LOCKFILE_COMMIT_SHA_MISMATCH", `pin key ref is a full SHA (${(0, pin_ts_1.shortSha)(pin.ref)}) but commit digest "${value}" does not match for dependency "${pinKeyRaw}"`, posOf(tree, field.value));
         }
     }
 }
@@ -576,7 +582,7 @@ function validateWorkflowPaths(tree, f) {
         const err = checkWorkflowPathKey(key);
         if (err !== undefined) {
             const pair = workflowsNode ? entryOf(workflowsNode, key) : undefined;
-            throw new LockfileParseError("LOCKFILE_INVALID_WORKFLOW_PATH", err, posOf(tree, pair?.key));
+            throw new errors_ts_1.LockfileParseError("LOCKFILE_INVALID_WORKFLOW_PATH", err, posOf(tree, pair?.key));
         }
     }
 }
@@ -617,15 +623,15 @@ function canonicalizeActions(f) {
         return undefined;
     const out = new Map();
     for (const [key, action] of f.dependencies) {
-        const pin = parsePin(key);
+        const pin = (0, pin_ts_1.parsePin)(key);
         if (!pin) {
             return { section: "dependencies", key, message: `dependency key "${key}" is not a valid pin (expected OWNER/REPO@REF)` };
         }
-        const canonical = pinString(pin);
+        const canonical = (0, pin_ts_1.pinString)(pin);
         if ((action.uses ?? []).length > 0) {
             const canonUses = [];
             for (const u of action.uses) {
-                const uPin = parsePin(u);
+                const uPin = (0, pin_ts_1.parsePin)(u);
                 if (!uPin) {
                     return {
                         section: "dependencies",
@@ -633,7 +639,7 @@ function canonicalizeActions(f) {
                         message: `uses entry "${u}" in dependency "${key}" is not a valid pin (expected OWNER/REPO@REF)`,
                     };
                 }
-                canonUses.push(pinString(uPin));
+                canonUses.push((0, pin_ts_1.pinString)(uPin));
             }
             action.uses = canonUses;
         }
@@ -659,7 +665,7 @@ function canonicalizeWorkflowDependencies(f) {
             continue;
         const canonicalized = [];
         for (const dep of deps) {
-            const pin = parsePin(dep);
+            const pin = (0, pin_ts_1.parsePin)(dep);
             if (!pin) {
                 return {
                     section: "workflows",
@@ -667,7 +673,7 @@ function canonicalizeWorkflowDependencies(f) {
                     message: `workflow "${path}" dependency "${dep}" is not a valid pin (expected OWNER/REPO@REF)`,
                 };
             }
-            canonicalized.push(pinString(pin));
+            canonicalized.push((0, pin_ts_1.pinString)(pin));
         }
         f.workflows.set(path, canonicalized);
     }
@@ -678,14 +684,14 @@ function canonicalizeActionsV001(f) {
         return undefined;
     const out = new Map();
     for (const [key, action] of f.dependencies) {
-        const pin = parsePinV001(key);
+        const pin = (0, pin_ts_1.parsePinV001)(key);
         if (!pin)
             return { section: "dependencies", key, message: `dependency key "${key}" is not a valid v0.0.1 pin` };
-        const canonical = pinString(pin);
+        const canonical = (0, pin_ts_1.pinString)(pin);
         if ((action.uses ?? []).length > 0) {
             const canonUses = [];
             for (const u of action.uses) {
-                const uPin = parsePinV001(u);
+                const uPin = (0, pin_ts_1.parsePinV001)(u);
                 if (!uPin) {
                     return {
                         section: "dependencies",
@@ -693,7 +699,7 @@ function canonicalizeActionsV001(f) {
                         message: `uses entry "${u}" in dependency "${key}" is not a valid v0.0.1 pin`,
                     };
                 }
-                canonUses.push(pinString(uPin));
+                canonUses.push((0, pin_ts_1.pinString)(uPin));
             }
             action.uses = canonUses;
         }
@@ -719,10 +725,10 @@ function canonicalizeWorkflowDepsV001(f) {
             continue;
         const canonicalized = [];
         for (const dep of deps) {
-            const pin = parsePinV001(dep);
+            const pin = (0, pin_ts_1.parsePinV001)(dep);
             if (!pin)
                 return { section: "workflows", key: path, message: `workflow "${path}" dependency "${dep}" is not a valid v0.0.1 pin` };
-            canonicalized.push(pinString(pin));
+            canonicalized.push((0, pin_ts_1.pinString)(pin));
         }
         f.workflows.set(path, canonicalized);
     }
@@ -757,9 +763,9 @@ function migrateV001Actions(tree, f) {
             if (name === "branch")
                 branch = scalarText(field.value);
         }
-        let ref = bestRef(tag, branch);
+        let ref = (0, ref_ts_1.bestRef)(tag, branch);
         if (ref === "") {
-            const pin = parsePinV001(pinKey);
+            const pin = (0, pin_ts_1.parsePinV001)(pinKey);
             ref = pin !== undefined ? pin.ref : "";
         }
         const a = f.dependencies.get(pinKey);
@@ -801,3 +807,4 @@ function detectUsesCycle(f) {
     }
     return undefined;
 }
+//# sourceMappingURL=lockfile.js.map

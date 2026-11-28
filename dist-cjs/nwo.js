@@ -1,7 +1,10 @@
+"use strict";
 /**
  * Name-With-Owner splitting, ported from
  * `github/actions-lockfile` go/pkg/lockfile/nwo.go (MIT).
  */
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.splitNwo = splitNwo;
 /**
  * Split an owner/repo (Name-With-Owner) string into its two components.
  * Returns undefined when either segment is missing: the empty string, no
@@ -15,7 +18,7 @@
  * {@link parseActionRef} for a verbatim `uses:` value where stricter charset
  * rules apply.
  */
-export function splitNwo(nwo) {
+function splitNwo(nwo) {
     const slashIdx = nwo.indexOf("/");
     if (slashIdx <= 0 || slashIdx === nwo.length - 1)
         return undefined;
@@ -25,3 +28,4 @@ export function splitNwo(nwo) {
     const repo = next > 0 ? rest.slice(0, next) : rest;
     return { owner, repo };
 }
+//# sourceMappingURL=nwo.js.map

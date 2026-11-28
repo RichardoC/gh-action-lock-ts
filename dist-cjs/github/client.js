@@ -1,3 +1,4 @@
+"use strict";
 /**
  * GitHub REST transport behind the injected GitHubClient interface,
  * ported from `github/gh-actions-lock` internal/ghapi/{refs,repos}.go
@@ -18,11 +19,13 @@
  * even when it doesn't peel to a commit (LookupRefName); 404/422 mean
  * not-found rather than error (restGet).
  */
-import { MAX_ACTION_META_SIZE } from "../action-meta.js";
-import { isFullSha } from "../pin.js";
-import { isFull, parseSemVer, semverGreater } from "../semver.js";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.FetchGitHubClient = exports.DEFAULT_GITHUB_API_BASE_URL = exports.GitHubClientError = void 0;
+const action_meta_ts_1 = require("../action-meta.js");
+const pin_ts_1 = require("../pin.js");
+const semver_ts_1 = require("../semver.js");
 /** A typed failure of the GitHub transport; never used for not-found. */
-export class GitHubClientError extends Error {
+class GitHubClientError extends Error {
     code;
     /** HTTP status for code "http"; always undefined otherwise. */
     status;
@@ -35,6 +38,7 @@ export class GitHubClientError extends Error {
         this.name = "GitHubClientError";
     }
 }
+exports.GitHubClientError = GitHubClientError;
 // ── ref-name acceptance (internal/ghapi/refname.go) ───────────────────────────
 const describeSuffix = /-g[0-9a-fA-F]{4,}$/;
 /**
@@ -111,7 +115,7 @@ function acceptedRefName(name) {
  * candidate goes through it.
  */
 function recordableRefName(name) {
-    return name !== "" && !name.startsWith("refs/") && !isFullSha(name) && acceptedRefName(name);
+    return name !== "" && !name.startsWith("refs/") && !(0, pin_ts_1.isFullSha)(name) && acceptedRefName(name);
 }
 /**
  * pick.go pickPreferredTag with an empty hint: full semver (v1.2.3, no
@@ -129,14 +133,14 @@ function pickPreferredTag(candidates) {
     let bestAny;
     let bestAnyVer;
     for (const c of candidates) {
-        const sv = parseSemVer(c);
+        const sv = (0, semver_ts_1.parseSemVer)(c);
         if (sv === undefined || (sv.prefix !== "" && sv.prefix !== "v"))
             continue;
-        if (isFull(sv) && (bestFullVer === undefined || semverGreater(sv, bestFullVer))) {
+        if ((0, semver_ts_1.isFull)(sv) && (bestFullVer === undefined || (0, semver_ts_1.semverGreater)(sv, bestFullVer))) {
             bestFull = c;
             bestFullVer = sv;
         }
-        if (bestAnyVer === undefined || semverGreater(sv, bestAnyVer)) {
+        if (bestAnyVer === undefined || (0, semver_ts_1.semverGreater)(sv, bestAnyVer)) {
             bestAny = c;
             bestAnyVer = sv;
         }
@@ -153,21 +157,21 @@ function pickPreferredTag(candidates) {
 }
 // ── client ───────────────────────────────────────────────────────────────────
 /** Default token-less GitHub.com REST root. */
-export const DEFAULT_GITHUB_API_BASE_URL = "https://api.github.com";
+exports.DEFAULT_GITHUB_API_BASE_URL = "https://api.github.com";
 /** FetchGitHubClient: LockfileResolver over the GitHub REST API (v3) with the global fetch. */
-export class FetchGitHubClient {
+class FetchGitHubClient {
     baseUrl;
     token;
     fetchImpl;
     constructor(opts = {}) {
         // erasable-syntax rule: no parameter properties, so assign here.
-        this.baseUrl = (opts.baseUrl ?? DEFAULT_GITHUB_API_BASE_URL).replace(/\/+$/, "");
+        this.baseUrl = (opts.baseUrl ?? exports.DEFAULT_GITHUB_API_BASE_URL).replace(/\/+$/, "");
         this.token = opts.token;
         this.fetchImpl = opts.fetchImpl ?? fetch;
     }
     /** resolveRef — see GitHubClient. Ports ghapi LookupRefName/restCommit. */
     async resolveRef(owner, repo, ref) {
-        if (isFullSha(ref)) {
+        if ((0, pin_ts_1.isFullSha)(ref)) {
             // Full SHAs resolve directly through the commits API (restCommit).
             const commit = await this.commitSha(owner, repo, ref);
             return commit === undefined ? undefined : { commit, kind: "sha" };
@@ -376,9 +380,11 @@ export class FetchGitHubClient {
         catch (cause) {
             throw new GitHubClientError("invalid-response", `could not read body from ${url}: ${String(cause?.message ?? cause)}`, { url, cause });
         }
-        if (bytes.byteLength > MAX_ACTION_META_SIZE) {
-            throw new GitHubClientError("invalid-response", `action.yml for ${owner}/${repo}@${ref} is ${bytes.byteLength} bytes (max ${MAX_ACTION_META_SIZE})`, { url });
+        if (bytes.byteLength > action_meta_ts_1.MAX_ACTION_META_SIZE) {
+            throw new GitHubClientError("invalid-response", `action.yml for ${owner}/${repo}@${ref} is ${bytes.byteLength} bytes (max ${action_meta_ts_1.MAX_ACTION_META_SIZE})`, { url });
         }
         return new TextDecoder().decode(bytes);
     }
 }
+exports.FetchGitHubClient = FetchGitHubClient;
+//# sourceMappingURL=client.js.map

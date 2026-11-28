@@ -1,18 +1,25 @@
+"use strict";
 /**
  * Ref classification and digest helpers, ported from
  * `github/actions-lockfile` go/pkg/lockfile/ref.go (MIT).
  */
-import { isStable, parseSemVer } from "./semver.js";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.splitRef = splitRef;
+exports.bestRef = bestRef;
+exports.digestLength = digestLength;
+exports.isValidDigest = isValidDigest;
+exports.isValidAlgoHex = isValidAlgoHex;
+const semver_ts_1 = require("./semver.js");
 /**
  * Classify a lockfile ref value into its tag/branch constituents. A ref that
  * parses as a stable semver is returned as `tag`; otherwise as `branch`.
  * An empty ref yields both empty.
  */
-export function splitRef(ref) {
+function splitRef(ref) {
     if (ref === "")
         return { tag: "", branch: "" };
-    const sv = parseSemVer(ref);
-    if (sv !== undefined && isStable(sv))
+    const sv = (0, semver_ts_1.parseSemVer)(ref);
+    if (sv !== undefined && (0, semver_ts_1.isStable)(sv))
         return { tag: ref, branch: "" };
     return { tag: "", branch: ref };
 }
@@ -20,10 +27,10 @@ export function splitRef(ref) {
  * Pick the single ref value for lockfile serialization.
  * Tag wins if non-empty, else branch. Both empty yields empty.
  */
-export function bestRef(tag, branch) {
+function bestRef(tag, branch) {
     return tag !== "" ? tag : branch;
 }
-export function digestLength(algo) {
+function digestLength(algo) {
     switch (algo) {
         case "sha1":
             return 160 / 4; // 40 hex chars
@@ -33,7 +40,7 @@ export function digestLength(algo) {
             return undefined;
     }
 }
-export function isValidDigest(algo, digest) {
+function isValidDigest(algo, digest) {
     const expected = digestLength(algo);
     if (expected === undefined || digest.length !== expected)
         return false;
@@ -43,7 +50,7 @@ export function isValidDigest(algo, digest) {
  * True when `s` is a well-formed algo-hex digest
  * (e.g. "sha1-abc123...", "sha256-abc123...").
  */
-export function isValidAlgoHex(s) {
+function isValidAlgoHex(s) {
     const dashIdx = s.indexOf("-");
     if (dashIdx <= 0 || dashIdx === s.length - 1)
         return false;
@@ -51,3 +58,4 @@ export function isValidAlgoHex(s) {
     const hex = s.slice(dashIdx + 1).toLowerCase();
     return isValidDigest(algo, hex);
 }
+//# sourceMappingURL=ref.js.map

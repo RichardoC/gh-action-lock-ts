@@ -1,12 +1,18 @@
+"use strict";
 /**
  * Error taxonomy for lockfile parsing, mirroring
  * `github/actions-lockfile` go/pkg/lockfile (ParseError + sentinel errors).
  */
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.LockfileSerializeError = exports.LockfileParseError = void 0;
+exports.isLockfileSerializeError = isLockfileSerializeError;
+exports.isLockfileParseError = isLockfileParseError;
+exports.isLockfileError = isLockfileError;
 /**
  * A failure to parse a lockfile. Line and column, when non-zero, are the
  * 1-indexed position within the lockfile text.
  */
-export class LockfileParseError extends Error {
+class LockfileParseError extends Error {
     code;
     line;
     column;
@@ -25,6 +31,7 @@ export class LockfileParseError extends Error {
         this.name = "LockfileParseError";
     }
 }
+exports.LockfileParseError = LockfileParseError;
 /**
  * A failure to serialize or otherwise WRITE lockfile-shaped values (invalid
  * digests, control characters, oversized metadata) — thrown by serialize()
@@ -32,21 +39,23 @@ export class LockfileParseError extends Error {
  * consumers can guard with isLockfileError-style checks, but splits the
  * class so retry/UX logic can distinguish reader vs writer failures.
  */
-export class LockfileSerializeError extends LockfileParseError {
+class LockfileSerializeError extends LockfileParseError {
     constructor(code, msg, opts) {
         super(code, msg, opts);
         this.name = "LockfileSerializeError";
     }
 }
+exports.LockfileSerializeError = LockfileSerializeError;
 /** Type guard for the writer-side error class. */
-export function isLockfileSerializeError(e) {
+function isLockfileSerializeError(e) {
     return e instanceof LockfileSerializeError;
 }
 /** Type guard for the parse error class (covers the serialize subclass too). */
-export function isLockfileParseError(e) {
+function isLockfileParseError(e) {
     return e instanceof LockfileParseError;
 }
 /** Type guard for any lockfile-domain error (parse or serialize). */
-export function isLockfileError(e) {
+function isLockfileError(e) {
     return e instanceof LockfileParseError;
 }
+//# sourceMappingURL=errors.js.map

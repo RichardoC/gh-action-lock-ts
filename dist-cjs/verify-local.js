@@ -1,3 +1,4 @@
+"use strict";
 /**
  * Offline lockfile coverage verification ("verify local"), ported from
  * `github/gh-actions-lock` internal/pipeline/verify_local.go (MIT) and the
@@ -24,9 +25,11 @@
  * supplies pre-extracted strings rather than files (verify_local.go +
  * internal/pipeline/checks/parsed.go ParsedWorkflow.LoadErr).
  */
-import { indexKey, isFullSha, parsePin, shortSha } from "./pin.js";
-import { canonicalRef } from "./serialize.js";
-import { actionRefFullName, parseActionRef, parseReusableWorkflowRef } from "./uses.js";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.verifyLocalCoverage = verifyLocalCoverage;
+const pin_ts_1 = require("./pin.js");
+const serialize_ts_1 = require("./serialize.js");
+const uses_ts_1 = require("./uses.js");
 /**
  * Trim and classify one raw `uses:` string. The class order mirrors
  * Go's extraction (internal/workflowfile): local paths, docker images,
@@ -49,11 +52,11 @@ function classifyUse(uses) {
         // resolves to the running ref, so any `@ref` suffix is invalid.
         return { t: "self-repository", badRef: uses.includes("@") };
     }
-    const action = parseActionRef(uses);
+    const action = (0, uses_ts_1.parseActionRef)(uses);
     if (action !== undefined) {
         return { t: "remote", use: { owner: action.owner, repo: action.repo, path: action.path, ref: action.ref, raw: action.raw } };
     }
-    const wf = parseReusableWorkflowRef(uses);
+    const wf = (0, uses_ts_1.parseReusableWorkflowRef)(uses);
     if (wf !== undefined) {
         return { t: "remote", use: { owner: wf.owner, repo: wf.repo, path: wf.path, ref: wf.ref, raw: wf.raw } };
     }
@@ -92,7 +95,7 @@ function workflowKeyOf(path) {
  * must re-record the tag or branch the commit came from.
  */
 function recordsOwnSha(pinKeyRef, actionRef) {
-    return isFullSha(pinKeyRef) && actionRef !== undefined && actionRef.toLowerCase() === pinKeyRef.toLowerCase();
+    return (0, pin_ts_1.isFullSha)(pinKeyRef) && actionRef !== undefined && actionRef.toLowerCase() === pinKeyRef.toLowerCase();
 }
 /** nwoLower (checks/run.go): lowercased "owner/repo", the pin granularity. */
 function nwoLower(owner, repo) {
@@ -110,7 +113,7 @@ function formatUseName(owner, repo, path) {
 function ownShaEntries(lockfile) {
     const byKey = new Map();
     for (const [key, action] of lockfile.dependencies) {
-        const pin = parsePin(key);
+        const pin = (0, pin_ts_1.parsePin)(key);
         if (pin !== undefined && recordsOwnSha(pin.ref, action.ref)) {
             byKey.set(key, { key, workflows: [], parents: [], ref: pin.ref });
         }
@@ -148,7 +151,7 @@ function ownShaEntries(lockfile) {
  * which calls checks.RunChecks with a nil resolver plus the local-action
  * and self-repository handling, and cmd-level appendOwnSHAEntryFindings.
  */
-export function verifyLocalCoverage(lockfile, workflows) {
+function verifyLocalCoverage(lockfile, workflows) {
     const findings = [];
     // Keys of own-SHA entries already blocked on by a workflow finding
     // (verify.go: covered = error findings' Dependency keys). Only the
@@ -162,7 +165,7 @@ export function verifyLocalCoverage(lockfile, workflows) {
         const depPins = [];
         const depIndex = new Map();
         for (const raw of lockfile.workflows.get(wfKey) ?? []) {
-            const pin = parsePin(raw);
+            const pin = (0, pin_ts_1.parsePin)(raw);
             if (pin === undefined)
                 continue;
             const lp = { owner: pin.owner, repo: pin.repo, ref: pin.ref, key: raw };
@@ -170,7 +173,7 @@ export function verifyLocalCoverage(lockfile, workflows) {
             // Full-SHA refs have one spelling in lockfile keys (load-time
             // CanonicalRef in gh-actions-lock's state.go), so fold both cases
             // here; parse() preserves a legacy file's original key casing.
-            const idx = indexKey(pin.owner, pin.repo, canonicalRef(pin.ref));
+            const idx = (0, pin_ts_1.indexKey)(pin.owner, pin.repo, (0, serialize_ts_1.canonicalRef)(pin.ref));
             if (!depIndex.has(idx))
                 depIndex.set(idx, lp);
         }
@@ -188,7 +191,7 @@ export function verifyLocalCoverage(lockfile, workflows) {
             switch (c.t) {
                 case "remote": {
                     const use = c.use;
-                    const k = actionRefFullName({ owner: use.owner, repo: use.repo, path: use.path, ref: use.ref, raw: use.raw }) + "@" + use.ref;
+                    const k = (0, uses_ts_1.actionRefFullName)({ owner: use.owner, repo: use.repo, path: use.path, ref: use.ref, raw: use.raw }) + "@" + use.ref;
                     if (!seenRef.has(k)) {
                         seenRef.add(k);
                         remote.push(use);
@@ -245,7 +248,7 @@ export function verifyLocalCoverage(lockfile, workflows) {
         // (lockfile.RootUse); upper-case SHAs count as their lowercase form.
         const useByKey = new Map();
         for (const use of remote) {
-            const k = indexKey(use.owner, use.repo, canonicalRef(use.ref));
+            const k = (0, pin_ts_1.indexKey)(use.owner, use.repo, (0, serialize_ts_1.canonicalRef)(use.ref));
             if (!useByKey.has(k))
                 useByKey.set(k, use);
         }
@@ -264,10 +267,10 @@ export function verifyLocalCoverage(lockfile, workflows) {
         // looks SHAs up by their own key); a non-SHA use whose action is pinned
         // at another ref is left to ref-changed below.
         for (const use of remote) {
-            const key = indexKey(use.owner, use.repo, canonicalRef(use.ref));
+            const key = (0, pin_ts_1.indexKey)(use.owner, use.repo, (0, serialize_ts_1.canonicalRef)(use.ref));
             if (depIndex.has(key))
                 continue;
-            if (!isFullSha(use.ref) && knownAction.has(nwoLower(use.owner, use.repo)))
+            if (!(0, pin_ts_1.isFullSha)(use.ref) && knownAction.has(nwoLower(use.owner, use.repo)))
                 continue;
             findings.push({
                 kind: "not-pinned",
@@ -285,7 +288,7 @@ export function verifyLocalCoverage(lockfile, workflows) {
             const action = lockfile.dependencies.get(lp.key);
             if (action === undefined || !recordsOwnSha(lp.ref, action.ref))
                 continue;
-            const use = useByKey.get(indexKey(lp.owner, lp.repo, canonicalRef(lp.ref)));
+            const use = useByKey.get((0, pin_ts_1.indexKey)(lp.owner, lp.repo, (0, serialize_ts_1.canonicalRef)(lp.ref)));
             if (use === undefined)
                 continue;
             findings.push({
@@ -294,7 +297,7 @@ export function verifyLocalCoverage(lockfile, workflows) {
                 workflowPath: wf.path,
                 uses: use.raw,
                 pinKey: lp.key,
-                message: `lock entry for ${lp.key} records ref ${shortSha(action.ref ?? "")}, a commit SHA rather than the tag or branch it was taken from; the Actions backend rejects this pin`,
+                message: `lock entry for ${lp.key} records ref ${(0, pin_ts_1.shortSha)(action.ref ?? "")}, a commit SHA rather than the tag or branch it was taken from; the Actions backend rejects this pin`,
                 remediation: "run `gh actions-lock` to record the tag or branch this commit came from",
             });
             blockedEntries.add(lp.key);
@@ -302,14 +305,14 @@ export function verifyLocalCoverage(lockfile, workflows) {
         // checkShaAsRef (checks/structural.go): the anti-pattern warning for
         // every bare-SHA use, covered or not.
         for (const use of remote) {
-            if (!isFullSha(use.ref))
+            if (!(0, pin_ts_1.isFullSha)(use.ref))
                 continue;
             findings.push({
                 kind: "sha-as-ref",
                 severity: "warning",
                 workflowPath: wf.path,
                 uses: use.raw,
-                pinKey: indexKey(use.owner, use.repo, canonicalRef(use.ref)),
+                pinKey: (0, pin_ts_1.indexKey)(use.owner, use.repo, (0, serialize_ts_1.canonicalRef)(use.ref)),
                 message: "pinned to a bare SHA without a symbolic ref — weakens supply-chain traceability",
                 remediation: `pin to a tag instead: https://github.com/${nwoLower(use.owner, use.repo)}/releases`,
             });
@@ -325,7 +328,7 @@ export function verifyLocalCoverage(lockfile, workflows) {
                 pinsByAction.set(k, list);
             }
             for (const use of remote) {
-                if (isFullSha(use.ref))
+                if ((0, pin_ts_1.isFullSha)(use.ref))
                     continue;
                 const candidates = pinsByAction.get(nwoLower(use.owner, use.repo));
                 if (candidates === undefined || candidates.length === 0)
@@ -338,7 +341,7 @@ export function verifyLocalCoverage(lockfile, workflows) {
                     severity: "error",
                     workflowPath: wf.path,
                     uses: use.raw,
-                    pinKey: indexKey(p.owner, p.repo, p.ref),
+                    pinKey: (0, pin_ts_1.indexKey)(p.owner, p.repo, p.ref),
                     message: `workflow uses ref "${use.ref}" but lockfile pins "${p.ref}"`,
                     remediation: "re-run `gh actions-lock` to refresh the lockfile, or revert the uses: line",
                 });
@@ -346,7 +349,7 @@ export function verifyLocalCoverage(lockfile, workflows) {
         }
         // checkStale (checks/structural.go): recorded pins no use names by key.
         for (const p of depPins) {
-            if (useByKey.has(indexKey(p.owner, p.repo, canonicalRef(p.ref))))
+            if (useByKey.has((0, pin_ts_1.indexKey)(p.owner, p.repo, (0, serialize_ts_1.canonicalRef)(p.ref))))
                 continue;
             findings.push({
                 kind: "stale",
@@ -385,10 +388,11 @@ export function verifyLocalCoverage(lockfile, workflows) {
             severity: "error",
             workflowPath,
             pinKey: e.key,
-            message: `lock entry for ${e.key}, ${where}, records ref ${shortSha(e.ref)}, a commit SHA rather than the tag or branch it was taken from; the Actions backend rejects this pin`,
+            message: `lock entry for ${e.key}, ${where}, records ref ${(0, pin_ts_1.shortSha)(e.ref)}, a commit SHA rather than the tag or branch it was taken from; the Actions backend rejects this pin`,
             remediation,
         });
     }
     const ok = findings.every((f) => f.severity !== "error");
     return { ok, findings };
 }
+//# sourceMappingURL=verify-local.js.map

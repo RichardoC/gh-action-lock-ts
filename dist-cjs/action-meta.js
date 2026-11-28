@@ -1,3 +1,4 @@
+"use strict";
 /**
  * action.yml / action.yaml metadata parsing, ported from
  * `github/actions-lockfile` go/pkg/lockfile/action_meta.go (MIT).
@@ -22,14 +23,17 @@
  *     message, anchored at the offending node's line. action.yml does not
  *     use anchors, so their presence is a mistake or an attempted exploit.
  */
-import { isAlias, isMap, isScalar, isSeq, LineCounter, parseAllDocuments, Scalar, YAMLMap } from "yaml";
-import { LockfileSerializeError } from "./errors.js";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.MAX_ACTION_META_SIZE = void 0;
+exports.parseActionMeta = parseActionMeta;
+const yaml_1 = require("yaml");
+const errors_ts_1 = require("./errors.js");
 /**
  * Maximum byte length parseActionMeta accepts
  * (action_meta.go MaxActionMetaSize). action.yml files in the wild are
  * well under 1 MiB.
  */
-export const MAX_ACTION_META_SIZE = 1 << 20;
+exports.MAX_ACTION_META_SIZE = 1 << 20;
 /**
  * Parse the contents of an action.yml or action.yaml file
  * (action_meta.go ParseActionMeta). Throws a typed
@@ -38,21 +42,21 @@ export const MAX_ACTION_META_SIZE = 1 << 20;
  * returned as `{ invalid: true, reason }`. Unknown runs.using values parse
  * as non-composite rather than failing, exactly like the Go switch.
  */
-export function parseActionMeta(contents) {
+function parseActionMeta(contents) {
     if (typeof contents !== "string") {
         // Go: yaml.Unmarshal on non-bytes; unreachable for the Go caller but
         // this is a public boundary, so degrade to the invalid value.
         return { invalid: true, reason: "parsing action metadata: contents must be a string" };
     }
     let bytes = contents.length;
-    if (contents.length > MAX_ACTION_META_SIZE / 4) {
+    if (contents.length > exports.MAX_ACTION_META_SIZE / 4) {
         bytes = new TextEncoder().encode(contents).length;
     }
-    if (bytes > MAX_ACTION_META_SIZE) {
-        throw new LockfileSerializeError("LOCKFILE_ACTION_META_TOO_LARGE", `action metadata too large: ${bytes} bytes (max ${MAX_ACTION_META_SIZE})`);
+    if (bytes > exports.MAX_ACTION_META_SIZE) {
+        throw new errors_ts_1.LockfileSerializeError("LOCKFILE_ACTION_META_TOO_LARGE", `action metadata too large: ${bytes} bytes (max ${exports.MAX_ACTION_META_SIZE})`);
     }
-    const lc = new LineCounter();
-    const docs = parseAllDocuments(contents, { lineCounter: lc, uniqueKeys: true });
+    const lc = new yaml_1.LineCounter();
+    const docs = (0, yaml_1.parseAllDocuments)(contents, { lineCounter: lc, uniqueKeys: true });
     // gopkg.in/yaml.v3 Unmarshal: unexpected trailing documents are an error
     // ("expected a single document in the stream").
     if (docs.length > 1) {
@@ -70,10 +74,10 @@ export function parseActionMeta(contents) {
     const anchorErr = rejectYAMLAnchors(lc.lineStarts ?? [], root);
     if (anchorErr !== undefined)
         return { invalid: true, reason: anchorErr };
-    if (isScalar(root) && root.value === null) {
+    if ((0, yaml_1.isScalar)(root) && root.value === null) {
         return { composite: false, uses: [] };
     }
-    if (!isMap(root)) {
+    if (!(0, yaml_1.isMap)(root)) {
         // yaml.v3 Decode: !!str/!!seq into the struct is a type error.
         return { invalid: true, reason: "parsing action metadata: cannot unmarshal document into action metadata struct" };
     }
@@ -85,19 +89,19 @@ export function parseActionMeta(contents) {
     const stepUses = [];
     if (runsPair !== undefined) {
         const runs = runsPair.value;
-        if (isScalar(runs) && runs.value === null) {
+        if ((0, yaml_1.isScalar)(runs) && runs.value === null) {
             // null → zero struct: no runs, non-composite.
             return { composite: false, uses: [] };
         }
-        if (!isMap(runs)) {
+        if (!(0, yaml_1.isMap)(runs)) {
             return { invalid: true, reason: "parsing action metadata: cannot unmarshal `runs` into runs struct" };
         }
         const usingPair = entry("using", runs);
         if (usingPair !== undefined) {
             const v = usingPair.value;
-            if (isScalar(v) && v.value === null)
+            if ((0, yaml_1.isScalar)(v) && v.value === null)
                 using = "";
-            else if (isScalar(v) && typeof v.value === "string")
+            else if ((0, yaml_1.isScalar)(v) && typeof v.value === "string")
                 using = v.value;
             else
                 return { invalid: true, reason: "parsing action metadata: cannot unmarshal `runs.using` into string" };
@@ -105,26 +109,26 @@ export function parseActionMeta(contents) {
         const stepsPair = entry("steps", runs);
         if (stepsPair !== undefined) {
             const steps = stepsPair.value;
-            if (isScalar(steps) && steps.value === null) {
+            if ((0, yaml_1.isScalar)(steps) && steps.value === null) {
                 // zero value, nothing to walk
             }
-            else if (!isSeq(steps)) {
+            else if (!(0, yaml_1.isSeq)(steps)) {
                 return { invalid: true, reason: "parsing action metadata: cannot unmarshal `runs.steps` into step sequence" };
             }
             else {
                 for (const step of steps.items) {
-                    if (step === null || (isScalar(step) && step.value === null))
+                    if (step === null || ((0, yaml_1.isScalar)(step) && step.value === null))
                         continue;
-                    if (!isMap(step)) {
+                    if (!(0, yaml_1.isMap)(step)) {
                         return { invalid: true, reason: "parsing action metadata: cannot unmarshal step into step struct" };
                     }
                     const usesPair = entry("uses", step);
                     if (usesPair === undefined)
                         continue;
                     const v = usesPair.value;
-                    if (isScalar(v) && v.value === null)
+                    if ((0, yaml_1.isScalar)(v) && v.value === null)
                         continue;
-                    if (!isScalar(v) || typeof v.value !== "string") {
+                    if (!(0, yaml_1.isScalar)(v) || typeof v.value !== "string") {
                         return { invalid: true, reason: "parsing action metadata: cannot unmarshal step `uses` into string" };
                     }
                     const use = v.value;
@@ -152,17 +156,17 @@ function rejectYAMLAnchors(lineStarts, node) {
         return undefined;
     const n = node;
     const anchor = typeof n.anchor === "string" ? n.anchor : "";
-    if (isAlias(node) || anchor !== "") {
+    if ((0, yaml_1.isAlias)(node) || anchor !== "") {
         return `action.yml: YAML anchors and aliases are not supported (line ${lineOf(lineStarts, n.range)})`;
     }
-    if (isMap(node)) {
+    if ((0, yaml_1.isMap)(node)) {
         for (const pair of node.items) {
             const hit = rejectYAMLAnchors(lineStarts, pair.key) ?? rejectYAMLAnchors(lineStarts, pair.value);
             if (hit !== undefined)
                 return hit;
         }
     }
-    else if (isSeq(node)) {
+    else if ((0, yaml_1.isSeq)(node)) {
         for (const item of node.items) {
             const hit = rejectYAMLAnchors(lineStarts, item);
             if (hit !== undefined)
@@ -189,11 +193,12 @@ function lineOf(lineStarts, range) {
 }
 /** First pair whose key equals `key` as a scalar string. */
 function entry(key, map) {
-    if (!isMap(map))
+    if (!(0, yaml_1.isMap)(map))
         return undefined;
     for (const pair of map.items) {
-        if (isScalar(pair.key) && String(pair.key.value) === key)
+        if ((0, yaml_1.isScalar)(pair.key) && String(pair.key.value) === key)
             return pair;
     }
     return undefined;
 }
+//# sourceMappingURL=action-meta.js.map

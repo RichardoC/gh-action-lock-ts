@@ -1,3 +1,4 @@
+"use strict";
 /**
  * `uses:` reference parsing, ported from
  * `github/actions-lockfile` go/pkg/lockfile/uses.go (MIT).
@@ -6,22 +7,30 @@
  * classifying repository actions vs reusable workflow files, rejecting local
  * paths, docker images, expressions, and unsafe character sets.
  */
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.actionRefNwo = actionRefNwo;
+exports.actionRefFullName = actionRefFullName;
+exports.reusableWorkflowNwo = reusableWorkflowNwo;
+exports.reusableWorkflowFullName = reusableWorkflowFullName;
+exports.parseActionRef = parseActionRef;
+exports.parseReusableWorkflowRef = parseReusableWorkflowRef;
+exports.isLocalReusableWorkflow = isLocalReusableWorkflow;
 const SEGMENT_MAX_CODE = 0x10ffff;
-export function actionRefNwo(a) {
+function actionRefNwo(a) {
     if (a.owner === "" && a.repo === "")
         return "";
     return `${a.owner}/${a.repo}`;
 }
 /** owner/repo, or owner/repo/path when a sub-action path is present. */
-export function actionRefFullName(a) {
+function actionRefFullName(a) {
     return a.path !== "" ? `${a.owner}/${a.repo}/${a.path}` : `${a.owner}/${a.repo}`;
 }
-export function reusableWorkflowNwo(r) {
+function reusableWorkflowNwo(r) {
     if (r.owner === "" && r.repo === "")
         return "";
     return `${r.owner}/${r.repo}`;
 }
-export function reusableWorkflowFullName(r) {
+function reusableWorkflowFullName(r) {
     return `${r.owner}/${r.repo}/${r.path}`;
 }
 /**
@@ -30,7 +39,7 @@ export function reusableWorkflowFullName(r) {
  * docker images, reusable workflow files, or any input whose components are
  * unsafe for the downstream URL/GraphQL builders.
  */
-export function parseActionRef(uses) {
+function parseActionRef(uses) {
     const parsed = splitUsesRef(uses);
     if (parsed === undefined)
         return undefined;
@@ -54,7 +63,7 @@ export function parseActionRef(uses) {
  * nested paths, since reusable workflows must live directly under
  * .github/workflows/.
  */
-export function parseReusableWorkflowRef(uses) {
+function parseReusableWorkflowRef(uses) {
     const parsed = splitUsesRef(uses);
     if (parsed === undefined)
         return undefined;
@@ -76,7 +85,7 @@ export function parseReusableWorkflowRef(uses) {
  *   - "./.github/workflows/ci.yml"  → true  (local reusable workflow)
  *   - "./my-composite-action"       → false (local composite action)
  */
-export function isLocalReusableWorkflow(localUses) {
+function isLocalReusableWorkflow(localUses) {
     return localUses.startsWith("./") && isYamlFile(localUses);
 }
 /**
@@ -192,3 +201,4 @@ function isReusableWorkflow(path) {
         return false;
     return isYamlFile(name);
 }
+//# sourceMappingURL=uses.js.map
