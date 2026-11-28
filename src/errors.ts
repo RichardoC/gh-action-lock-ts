@@ -41,6 +41,8 @@ export type LockfileErrorCode =
   | "LOCKFILE_INVALID_FIELD_VALUE"
   /** Cycle in the action uses graph. */
   | "LOCKFILE_USES_CYCLE"
+  /** Action metadata (action.yml) input exceeds MAX_ACTION_META_SIZE (action_meta.go MaxActionMetaSize). */
+  | "LOCKFILE_ACTION_META_TOO_LARGE"
   /** Two casings of the same pin key with differing metadata. */
   | "LOCKFILE_DUPLICATE_CANONICAL";
 

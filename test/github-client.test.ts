@@ -6,6 +6,7 @@ import {
   DEFAULT_GITHUB_API_BASE_URL,
   FetchGitHubClient,
   GitHubClientError,
+  MAX_ACTION_META_SIZE,
   type FetchGitHubClientOptions,
   type GitHubClient,
 } from "../src/index.ts";
@@ -207,4 +208,99 @@ test("baseUrl defaults to api.github.com and strips trailing slashes; GHE api ro
 test("FetchGitHubClient satisfies the GitHubClient interface", () => {
   const c: GitHubClient = new FetchGitHubClient({ token: undefined });
   void c;
+});
+
+// ── fetchActionYml / fetchActionYmlAt / reverse lookups (M2 resolver) ─────────
+
+const RAW_YML = "name: test\nruns:\n  using: composite\n  steps:\n    - uses: actions/checkout@v4\n";
+
+/**
+ * Raw-capable scriptable fetch for the contents endpoint: routes map URL
+ * substring → { status?, text? }. Bodies are served as raw text (the raw
+ * media type), not JSON.
+ */
+function rawFetch(routes: Record<string, { status?: number; text?: string }>, calls: Call[] = []): typeof fetch {
+  return (async (url: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ url: String(url), init });
+    const href = String(url);
+    for (const [needle, route] of Object.entries(routes)) {
+      if (!href.includes(needle)) continue;
+      const status = route.status ?? 200;
+      return new Response(route.text ?? "", { status });
+    }
+    return new Response("", { status: 404 });
+  }) as typeof fetch;
+}
+
+test("fetchActionYml: raw media type, ref echo, .yml miss falls through to .yaml", async () => {
+  const calls: Call[] = [];
+  const fetchImpl = rawFetch(
+    {
+      "/contents/action.yml?ref=": { status: 404, text: "" },
+      "/contents/action.yaml?ref=v1.0": { text: RAW_YML },
+    },
+    calls,
+  );
+  const c = new FetchGitHubClient({ token: "tok", fetchImpl });
+  assert.equal(await c.fetchActionYml("o", "r", "v1.0"), RAW_YML);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0]!.url, "https://api.github.com/repos/o/r/contents/action.yml?ref=v1.0");
+  assert.equal(calls[1]!.url, "https://api.github.com/repos/o/r/contents/action.yaml?ref=v1.0");
+  const headers = (calls[0]!.init?.headers ?? {}) as Record<string, string>;
+  assert.equal(headers.Accept, "application/vnd.github.raw+json");
+  assert.equal(headers.Authorization, "Bearer tok");
+  assert.equal(calls[0]!.init?.method, "GET");
+});
+
+test("fetchActionYml: 404/422 on both spellings is undefined, never an error", async () => {
+  const c = new FetchGitHubClient({ fetchImpl: rawFetch({ "": { status: 404 } }) });
+  assert.equal(await c.fetchActionYml("o", "r", "v1.0"), undefined);
+  const c2 = new FetchGitHubClient({ fetchImpl: rawFetch({ "": { status: 422 } }) });
+  assert.equal(await c2.fetchActionYml("o", "r", "v1.0"), undefined);
+});
+
+test("fetchActionYml: bodies over MAX_ACTION_META_SIZE are rejected (MaxActionMetaSize)", async () => {
+  const huge = "x".repeat(MAX_ACTION_META_SIZE + 1);
+  const c = new FetchGitHubClient({ fetchImpl: rawFetch({ "/contents/action.yml": { text: huge } }) });
+  await assert.rejects(
+    c.fetchActionYml("o", "r", "v1.0"),
+    (e: unknown) =>
+      e instanceof GitHubClientError &&
+      e.code === "invalid-response" &&
+      e.message.includes(`bytes (max ${MAX_ACTION_META_SIZE})`),
+  );
+});
+
+test("fetchActionYmlAt: sub-action manifests fetch {path}/action.yml", async () => {
+  const calls: Call[] = [];
+  const fetchImpl = rawFetch({ "/contents/save/action.yml?ref=": { text: RAW_YML } }, calls);
+  const c = new FetchGitHubClient({ fetchImpl });
+  assert.equal(await c.fetchActionYmlAt("actions", "cache", "save", "v4"), RAW_YML);
+  assert.equal(calls[0]!.url, "https://api.github.com/repos/actions/cache/contents/save/action.yml?ref=v4");
+});
+
+test("findTagForCommit: exact recordable tags, pickPreferredTag prefers the full semver", async () => {
+  const tags = [{ name: "v4", commit: { sha: A_SHA } }, { name: "v4.3.1", commit: { sha: A_SHA } }];
+  const c = new FetchGitHubClient({ fetchImpl: routeFetch({ "/tags?per_page=100": { body: tags } }) });
+  assert.equal(await c.findTagForCommit("o", "r", A_SHA), "v4.3.1");
+  // equal-fold SHA match; a 40/64-hex-shaped tag name is not recordable.
+  const shaped = [
+    { name: "0123456789012345678901234567890123456789", commit: { sha: A_SHA } },
+    { name: "nightly", commit: { sha: A_SHA.toUpperCase() } },
+  ];
+  const c2 = new FetchGitHubClient({ fetchImpl: routeFetch({ "/tags?per_page=100": { body: shaped } }) });
+  assert.equal(await c2.findTagForCommit("o", "r", A_SHA), "nightly");
+  const miss = new FetchGitHubClient({ fetchImpl: routeFetch({ "/tags?per_page=100": { body: [] } }) });
+  assert.equal(await miss.findTagForCommit("o", "r", A_SHA), undefined);
+});
+
+test("findBranchForCommit: exact HEAD matches, lexicographic first, undefined on miss", async () => {
+  const branches = [
+    { name: "main", commit: { sha: B_SHA } },
+    { name: "releases/v4", commit: { sha: A_SHA } },
+  ];
+  const c = new FetchGitHubClient({ fetchImpl: routeFetch({ "/branches?per_page=100": { body: branches } }) });
+  assert.equal(await c.findBranchForCommit("o", "r", A_SHA), "releases/v4");
+  assert.equal(await c.findBranchForCommit("o", "r", B_SHA), "main");
+  assert.equal(await c.findBranchForCommit("o", "r", "0000000000000000000000000000000000000000"), undefined);
 });

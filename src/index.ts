@@ -29,6 +29,8 @@ export {
 
 export { LockfileParseError, isLockfileParseError, type LockfileErrorCode } from "./errors.ts";
 
+export { MAX_ACTION_META_SIZE, parseActionMeta, type ActionMeta } from "./action-meta.ts";
+
 export {
   canonicalPin,
   indexKey,
@@ -98,6 +100,20 @@ export {
   type RepoIdentity,
   type ResolvedRef,
 } from "./github/client.ts";
+
+export {
+  DEFAULT_MAX_RECURSION_DEPTH,
+  DEFAULT_RESOLVE_CONCURRENCY,
+  MAX_DEPTH_EXCEEDED_WARNING_CODE,
+  MAX_DEPTH_EXCEEDED_WARNING_TYPE,
+  resolveLockfile,
+  type LockfileResolver,
+  type ResolveLockfileFinding,
+  type ResolveLockfileFindingKind,
+  type ResolveLockfileOptions,
+  type ResolveLockfileResult,
+  type ResolveLockfileSeverity,
+} from "./github/resolve.ts";
 
 export {
   verifyPins,

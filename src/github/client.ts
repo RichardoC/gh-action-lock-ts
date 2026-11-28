@@ -19,7 +19,11 @@
  * not-found rather than error (restGet).
  */
 
+import { MAX_ACTION_META_SIZE } from "../action-meta.ts";
 import { isFullSha } from "../pin.ts";
+import { isFull, parseSemVer, semverGreater, type SemVer } from "../semver.ts";
+
+import type { LockfileResolver } from "./resolve.ts";
 
 /** What a ref resolution found. `kind: "sha"` marks a direct commit SHA. */
 export interface ResolvedRef {
@@ -154,6 +158,55 @@ function escapeBranchPath(name: string): string {
   return name.split("/").map(esc).join("/");
 }
 
+// ── reverse-lookup name acceptance (internal/ghapi/refname.go) ──────────────────
+
+/** AcceptedRefName (refname.go): a valid ref name the Actions backend accepts (not `git describe` output). */
+function acceptedRefName(name: string): boolean {
+  return validRefName(name) && !isDescribeName(name);
+}
+
+/**
+ * RecordableRefName (refname.go): non-empty, not refs/-qualified, not
+ * full-SHA-shaped, and a name the backend accepts. Every reverse-lookup
+ * candidate goes through it.
+ */
+function recordableRefName(name: string): boolean {
+  return name !== "" && !name.startsWith("refs/") && !isFullSha(name) && acceptedRefName(name);
+}
+
+/**
+ * pick.go pickPreferredTag with an empty hint: full semver (v1.2.3, no
+ * splat) first, then any semver, then pickPreferred's lexicographic
+ * first. Family gate: tag.go Family = prefix minus a trailing "v", so the
+ * hint-less family "" admits both bare and v-prefixed tags (pick.go
+ * "actions/verify/v0.5.1 never outranks v1"); path-prefixed candidates
+ * fall past our semver regex to the lexicographic fallback.
+ */
+function pickPreferredTag(candidates: readonly string[]): string | undefined {
+  if (candidates.length === 0) return undefined;
+  let bestFull: string | undefined;
+  let bestFullVer: SemVer | undefined;
+  let bestAny: string | undefined;
+  let bestAnyVer: SemVer | undefined;
+  for (const c of candidates) {
+    const sv = parseSemVer(c);
+    if (sv === undefined || (sv.prefix !== "" && sv.prefix !== "v")) continue;
+    if (isFull(sv) && (bestFullVer === undefined || semverGreater(sv, bestFullVer))) {
+      bestFull = c;
+      bestFullVer = sv;
+    }
+    if (bestAnyVer === undefined || semverGreater(sv, bestAnyVer)) {
+      bestAny = c;
+      bestAnyVer = sv;
+    }
+  }
+  if (bestFull !== undefined) return bestFull;
+  if (bestAny !== undefined) return bestAny;
+  let best = candidates[0]!;
+  for (const c of candidates) if (c < best) best = c;
+  return best;
+}
+
 /** Shape of git/ref responses (refs.go gitRefBody). */
 interface GitRefBody {
   ref?: string;
@@ -163,6 +216,18 @@ interface GitRefBody {
 /** Shape of commits/{ref} and repos/{owner}/{repo} responses. */
 interface CommitBody {
   sha?: string;
+}
+
+/** Shape of the tags and branches listing endpoints (repos.go). */
+interface TagListItemBody {
+  name?: string;
+  commit?: { sha?: string };
+}
+
+interface BranchListItemBody {
+  name?: string;
+  commit?: { sha?: string };
+  protected?: boolean;
 }
 
 interface RepoBody {
@@ -175,8 +240,8 @@ interface RepoBody {
 /** Default token-less GitHub.com REST root. */
 export const DEFAULT_GITHUB_API_BASE_URL = "https://api.github.com";
 
-/** FetchGitHubClient: GitHubClient over the GitHub REST API (v3) with the global fetch. */
-export class FetchGitHubClient implements GitHubClient {
+/** FetchGitHubClient: LockfileResolver over the GitHub REST API (v3) with the global fetch. */
+export class FetchGitHubClient implements GitHubClient, LockfileResolver {
   private readonly baseUrl: string;
   private readonly token: string | undefined;
   private readonly fetchImpl: typeof fetch;
@@ -216,6 +281,68 @@ export class FetchGitHubClient implements GitHubClient {
       throw new GitHubClientError("invalid-response", `repos/${owner}/${repo} returned zero or non-numeric IDs (owner=${String(ownerId)} repo=${String(repoId)})`);
     }
     return { ownerId, repoId };
+  }
+
+  /**
+   * fetchActionYml — see LockfileResolver. Ports the GraphQL file/fileYaml
+   * pair (graphql_action_files.go) and rest_fallback.go anonGetFileContent:
+   * raw media type on GET /repos/{owner}/{repo}/contents/action.yml, with a
+   * miss on the .yml spelling falling through to .yaml; a miss on both is
+   * undefined (definitively not found), never an error. Bodies over
+   * MAX_ACTION_META_SIZE (MaxActionMetaSize) are invalid responses.
+   */
+  async fetchActionYml(owner: string, repo: string, ref: string): Promise<string | undefined> {
+    return this.contentFileRaw(owner, repo, "action.yml", ref);
+  }
+
+  /**
+   * fetchActionYmlAt — see LockfileResolver. The sub-action manifest at
+   * {path}/action.yml (the GraphQL query's ymlPath for ref.Path != ""),
+   * with the same .yml → .yaml fallthrough.
+   */
+  async fetchActionYmlAt(owner: string, repo: string, path: string, ref: string): Promise<string | undefined> {
+    return this.contentFileRaw(owner, repo, `${path}/action.yml`, ref);
+  }
+
+  /**
+   * findTagForCommit — see LockfileResolver. Ports reverse_lookup.go
+   * refCandidates.tagsAt (first page, recordable names, equal-fold SHA)
+   * and pick.go pickPreferredTag. Divergence, documented per method: only
+   * the tags REST first page is read (up to 100 tags).
+   */
+  async findTagForCommit(owner: string, repo: string, sha: string): Promise<string | undefined> {
+    const tags = await this.restJson<TagListItemBody[]>(`repos/${esc(owner)}/${esc(repo)}/tags?per_page=100`);
+    if (tags === undefined || !Array.isArray(tags)) return undefined;
+    const names: string[] = [];
+    for (const t of tags) {
+      if (t === undefined || typeof t.name !== "string") continue;
+      const tsha = t.commit?.sha;
+      if (typeof tsha !== "string" || tsha.toLowerCase() !== sha.toLowerCase()) continue;
+      if (!recordableRefName(t.name)) continue;
+      names.push(t.name);
+    }
+    return pickPreferredTag(names);
+  }
+
+  /**
+   * findBranchForCommit — see LockfileResolver. Ports reverse_lookup.go
+   * searchContainingBranch's exact-HEAD fast path and pick.go pickPreferred
+   * without hints (lexicographic first). Divergences, documented per method:
+   * only branches whose HEAD IS the commit count (no Compare API ancestry
+   * walk), first REST page only, and no hint/default/protected-tier ordering.
+   */
+  async findBranchForCommit(owner: string, repo: string, sha: string): Promise<string | undefined> {
+    const branches = await this.restJson<BranchListItemBody[]>(`repos/${esc(owner)}/${esc(repo)}/branches?per_page=100`);
+    if (branches === undefined || !Array.isArray(branches)) return undefined;
+    let best: string | undefined;
+    for (const b of branches) {
+      if (b === undefined || typeof b.name !== "string") continue;
+      if (!recordableRefName(b.name)) continue;
+      const head = b.commit?.sha;
+      if (typeof head !== "string" || head.toLowerCase() !== sha.toLowerCase()) continue;
+      if (best === undefined || b.name < best) best = b.name;
+    }
+    return best;
   }
 
   // ── internals ───────────────────────────────────────────────────────────────
@@ -286,5 +413,59 @@ export class FetchGitHubClient implements GitHubClient {
     } catch (cause) {
       throw new GitHubClientError("invalid-response", `could not decode JSON from ${url}: ${String((cause as Error)?.message ?? cause)}`, { url, cause });
     }
+  }
+
+  /**
+   * contentFileRaw: fetch a file path from the contents endpoint as raw
+   * text (rest_fallback.go anonGetFileContent: `escapeContentPath`, ref
+   * query-escaped, raw media type), enforcing MaxActionMetaSize on the
+   * BODY length (byte length, not chars). 404/422 → undefined.
+   * The .yml spelling falling through to .yaml happens in the caller
+   * (GraphQL's file + fileYaml pair).
+   */
+  private async contentFileRaw(owner: string, repo: string, filePath: string, ref: string): Promise<string | undefined> {
+    const yml = await this.rawContent(owner, repo, filePath, ref);
+    if (yml !== undefined) return yml;
+    const slash = filePath.lastIndexOf("/");
+    const yamlPath = `${filePath.slice(0, slash + 1)}action.yaml`;
+    return this.rawContent(owner, repo, yamlPath, ref);
+  }
+
+  /** One raw-media contents GET; every error class mirrors restJson. */
+  private async rawContent(owner: string, repo: string, filePath: string, ref: string): Promise<string | undefined> {
+    const path = filePath.split("/").map(esc).join("/");
+    const url = `${this.baseUrl}/repos/${esc(owner)}/${esc(repo)}/contents/${path}?ref=${encodeURIComponent(ref)}`;
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, {
+        method: "GET",
+        headers: {
+          Accept: "application/vnd.github.raw+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+          ...(this.token === undefined ? {} : { Authorization: `Bearer ${this.token}` }),
+        },
+        redirect: "follow",
+      });
+    } catch (cause) {
+      throw new GitHubClientError("network", `request to ${url} failed: ${String((cause as Error)?.message ?? cause)}`, { url, cause });
+    }
+    if (response.status === 404 || response.status === 422) return undefined;
+    if (!response.ok) {
+      throw new GitHubClientError("http", `GitHub API returned HTTP ${response.status} for ${url}`, { status: response.status, url });
+    }
+    let bytes: ArrayBuffer;
+    try {
+      bytes = await response.arrayBuffer();
+    } catch (cause) {
+      throw new GitHubClientError("invalid-response", `could not read body from ${url}: ${String((cause as Error)?.message ?? cause)}`, { url, cause });
+    }
+    if (bytes.byteLength > MAX_ACTION_META_SIZE) {
+      throw new GitHubClientError(
+        "invalid-response",
+        `action.yml for ${owner}/${repo}@${ref} is ${bytes.byteLength} bytes (max ${MAX_ACTION_META_SIZE})`,
+        { url },
+      );
+    }
+    return new TextDecoder().decode(bytes);
   }
 }
