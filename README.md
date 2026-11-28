@@ -21,10 +21,20 @@ lockfiles](https://docs.github.com/en/actions/concepts/security/workflow-depende
 
 Built as the engine behind the OWASP GitHub Workflow Updater VS Code extension.
 
+## Installation
+
+```bash
+# from GitHub Packages (needs a token with read:packages in ~/.npmrc):
+npm install @robosana/gh-action-lock-ts
+
+# straight from the repo (no registry account needed — `prepare` builds on install):
+npm install github:Robosana/gh-action-lock-ts
+```
+
 ## Quick start
 
 ```ts
-import { parse, serialize, LockfileParseError } from "gh-action-lock-ts";
+import { parse, serialize, LockfileParseError } from "@robosana/gh-action-lock-ts";
 
 const lockfile = parse(text);          // text = the actions.lock contents
 lockfile.version;                      // always "v0.0.3": reads normalize in memory
