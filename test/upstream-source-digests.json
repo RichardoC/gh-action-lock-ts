@@ -1,0 +1,13 @@
+{
+  "actions-lockfile/go/pkg/lockfile/lockfile.go": "a2ed505eed8ccf0691c7add243142ec7bdb1668eefa7506ee6f66d14f8e64189",
+  "actions-lockfile/go/pkg/lockfile/compat.go": "6ef724b1f935ac0b8197e4a0a23e8a5778f33c62a2980b98c9dedb4e3440b7fb",
+  "actions-lockfile/go/pkg/lockfile/uses.go": "7c83deff7573e359fa8dacf002a94d00b67d14c7e7688ea43b4d469c5c4e7e4f",
+  "actions-lockfile/go/pkg/lockfile/pin.go": "bd02ba285751b016efc82c155bf409ff609df87f23659908db0d0f831f92e8af",
+  "actions-lockfile/go/pkg/lockfile/version.go": "d69fbddd9344952cb55c808d14c9c39da15e08cca2b10933d762039b4e4c0889",
+  "actions-lockfile/go/pkg/lockfile/action_meta.go": "1d7d05881c03ca887eb45ecd471374716a216bf95e3770a449cf435f543415fc",
+  "gh-actions-lock/internal/lockfile/state_marshal.go": "fa6506ad266c60ae5818d6fc448f40490cd8dcc17bab507ddec5a80190965a76",
+  "gh-actions-lock/internal/resolve/discovery.go": "001be28f42fbc75af8d6f6790ede3245c892e52f083718698ae71cd43d9d9663",
+  "gh-actions-lock/internal/resolve/peel.go": "c60ffc3bf68aaed29ff21d761278d26c3ade7006680a1dacf3b10243f108c4c7",
+  "gh-actions-lock/internal/pipeline/verify_local.go": "4cf65784bd2c0bc6d9352943f2881c4e6467c71e3b4907ed4a4db12b1cbf0773",
+  "gh-actions-lock/internal/pin/audit.go": "c71a055843ecbfd0fb039a76f7f7835e3fdae12b69875afd092b689a0e52c773"
+}

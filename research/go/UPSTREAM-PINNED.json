@@ -1,0 +1,13 @@
+{
+  "actions-lockfile": {
+    "repo": "github/actions-lockfile",
+    "branch": "main",
+    "head": "54969dc7fee8b1e0e22b06bd4b591c44232f831c"
+  },
+  "gh-actions-lock": {
+    "repo": "github/gh-actions-lock",
+    "branch": "main",
+    "head": "51e225430bcfc2a0fd314efe2c24072dcf57f24e"
+  },
+  "fetchedAt": "2026-11-28T09:03:32+00:00"
+}

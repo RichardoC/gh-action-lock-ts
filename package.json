@@ -26,7 +26,8 @@
     "build": "tsc -p tsconfig.json",
     "test": "node --test test/",
     "check": "tsc -p tsconfig.json --noEmit && node --test test/",
-    "commit": "./scripts/commit.sh"
+    "commit": "./scripts/commit.sh",
+    "check:upstream": "./scripts/check-upstream-refs.sh"
   },
   "keywords": [
     "github-actions",
