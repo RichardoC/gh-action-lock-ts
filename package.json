@@ -36,8 +36,9 @@
     "check": "tsc -p tsconfig.json --noEmit && node --test test/",
     "commit": "./scripts/commit.sh",
     "check:upstream": "./scripts/check-upstream-refs.sh",
-    "check:pack": "npm run build && publint",
-    "prepublishOnly": "npm run check && npm run check:pack"
+    "check:pack": "npm run build && publint && node scripts/smoke-build.mjs",
+    "prepublishOnly": "npm run check && npm run check:pack",
+    "check:coverage": "node --experimental-test-coverage --test test/"
   },
   "keywords": [
     "github-actions",

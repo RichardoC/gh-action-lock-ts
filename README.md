@@ -126,7 +126,7 @@ rollback detection are planned follow-ups.
 |---|---|
 | `parse`, `parseWithPolicy`, `serialize`, constants | **Stable.** Futures follow `github/actions-lockfile` v0.0.3 exactly (byte-parity fixtures pin them) |
 | `verifyLocalCoverage` | Stable, matching `gh actions-lock --verify-local` |
-| `verifyPins`, `FetchGitHubClient` | Stable APIs; finding vocabulary may gain kinds (additive) as runner-parity lands |
+| `verifyPins`, `FetchGitHubClient` | Stable APIs; finding vocabulary may gain kinds (additive) as runner-parity lands. `FetchGitHubClient` requires Node ≥18's global `fetch` — Node-only, not for edge/Workers runtimes |
 | `resolveLockfile`, `parseActionMeta` | Experimental until the resolver is field-worn; output already byte-parity with the CLI on the producer's own repository |
 | Error classes | `LockfileParseError` (reader), `LockfileSerializeError` (writer; extends the shape so `isLockfileError` guards both) — codes are append-only |
 
