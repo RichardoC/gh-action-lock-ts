@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { closeSync, cpSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
@@ -74,13 +74,34 @@ test("examples run clean end-to-end (docs are real code)", async () => {
       assert.equal(tsc.status, 0, `scratch tsc failed:\n${tsc.stdout}${tsc.stderr}`);
       cpSync(path.join(REPO, "examples"), path.join(root, "examples"), { recursive: true });
     }
+    // Capture child stdout through a real file (stdio fd redirect), not a
+    // pipe: whatever a hostile/quirky environment (shim wrappers, injected
+    // banners, TTY-ish transforms) does between a child's stdout and a
+    // parent's pipe read cannot touch a regular-file descriptor. On any
+    // failure the captured bytes are dumped as JSON so hidden characters
+    // are visible in the assertion message itself.
     for (const [file, expect] of [
       ["examples/parse-and-verify.mjs", ["coverage ok: true"]],
       ["examples/generate-lockfile.mjs", ["deterministic: true"]],
     ] as const) {
-      const { stdout } = await exec(process.execPath, [path.join(root, file)], {});
-      for (const marker of expect) {
-        assert.ok(stdout.includes(marker), `${file} output missing "${marker}":\n${stdout}`);
+      const capPath = path.join(root, `.probe-${file.split("/").pop()}.out`);
+      const cap = openSync(capPath, "w");
+      try {
+        const run = spawnSync(process.execPath, [path.join(root, file)], {
+          stdio: ["ignore", cap, "pipe"],
+          encoding: "utf8",
+        });
+        assert.equal(run.status, 0, `${file} exited nonzero:\n${run.stderr}`);
+        const captured = readFileSync(capPath, "utf8");
+        for (const marker of expect) {
+          assert.ok(
+            captured.includes(marker),
+            `${file} output missing "${marker}". Captured stdout as JSON:\n${JSON.stringify(captured)}`,
+          );
+        }
+      } finally {
+        closeSync(cap);
+        rmSync(capPath, { force: true });
       }
     }
   } finally {
