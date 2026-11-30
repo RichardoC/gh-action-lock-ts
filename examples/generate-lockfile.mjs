@@ -51,10 +51,10 @@ const workflows = [
 // Full M2 resolution: direct pins + composite transitive walk (depth 10 default,
 // cycles broken with findings, workflow lists stay direct-only).
 const result = await resolveLockfile(workflows, resolver);
-console.log("findings:", result.findings.map((f) => `${f.severity}:${f.kind}`).join(", ") || "none");
+console.log("findings: " + (result.findings.map((f) => `${f.severity}:${f.kind}`).join(", ") || "none"));
 console.log("--- generated lockfile ---");
 console.log(result.text);
 console.log("--- end ---");
 
 // The result is the exact object serialize() accepts; byte-deterministic:
-console.log("deterministic:", result.text === serialize(result.lockfile));
+console.log("deterministic: " + (result.text === serialize(result.lockfile)));

@@ -24,14 +24,14 @@ const text = [
 
 try {
   const lockfile = parse(text);
-  console.log("version:", lockfile.version);
-  console.log("dependencies:", lockfile.dependencies.size);
+  console.log("version: " + lockfile.version);
+  console.log("dependencies: " + lockfile.dependencies.size);
   const pos = lockfile.position("version");
   console.log(`version sits at line ${pos.line}, column ${pos.column}`);
 
   const workflows = [{ path: ".github/workflows/ci.yml", uses: ["actions/checkout@v4.3.1"] }];
   const coverage = verifyLocalCoverage(lockfile, workflows);
-  console.log("coverage ok:", coverage.ok);
+  console.log("coverage ok: " + coverage.ok);
 } catch (error) {
   if (isLockfileParseError(error)) {
     console.error(`parse failed [${error.code}] at line ${error.line}, column ${error.column}: ${error.message}`);

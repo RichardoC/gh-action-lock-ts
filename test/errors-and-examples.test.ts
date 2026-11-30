@@ -92,7 +92,13 @@ test("examples run clean end-to-end (docs are real code)", async () => {
           encoding: "utf8",
         });
         assert.equal(run.status, 0, `${file} exited nonzero:\n${run.stderr}`);
-        const captured = readFileSync(capPath, "utf8");
+        // Strip ANSI color sequences before matching: environments that
+        // force colors into non-TTY children (npm lifecycle scripts inherit
+        // color state when the parent terminal is color-capable — e.g.
+        // FORCE_COLOR) colorize value-args in console.log; the examples now
+        // print single strings to be byte-deterministic, and this guard
+        // keeps marker matching robust even if that regresses.
+        const captured = readFileSync(capPath, "utf8").replace(/\u001b\[[0-9;]*[A-Za-z]/g, "");
         for (const marker of expect) {
           assert.ok(
             captured.includes(marker),
