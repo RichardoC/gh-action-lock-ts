@@ -23,26 +23,22 @@ Built as the engine behind the OWASP GitHub Workflow Updater VS Code extension.
 
 ## Installation
 
-Consumer `~/.npmrc` (GitHub Packages is not the default registry, and it
-requires authentication even for public packages — token needs
-`read:packages`):
-
-```
-@robosana:registry=https://npm.pkg.github.com
-//npm.pkg.github.com/:_authToken=<PAT or gh auth token>
-```
-
 ```bash
-npm install @robosana/gh-action-lock-ts
+npm install @gh-action-lock-ts/gh-action-lock-ts
 
 # or straight from the repo (no registry account at all — `prepare` builds on install):
-npm install github:Robosana/gh-action-lock-ts
+npm install github:RichardoC/gh-action-lock-ts
 ```
+
+Previous releases were published to GitHub Packages as
+`@robosana/gh-action-lock-ts` (registry auth required even for public
+packages); releases from 0.0.2 onward publish to npmjs.org under the
+`@gh-action-lock-ts` scope via OIDC trusted publishing with provenance.
 
 ## Quick start
 
 ```ts
-import { parse, serialize, LockfileParseError } from "@robosana/gh-action-lock-ts";
+import { parse, serialize, LockfileParseError } from "@gh-action-lock-ts/gh-action-lock-ts";
 
 const lockfile = parse(text);          // text = the actions.lock contents
 lockfile.version;                      // always "v0.0.3": reads normalize in memory

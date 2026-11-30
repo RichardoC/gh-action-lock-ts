@@ -1,5 +1,5 @@
 {
-  "name": "@robosana/gh-action-lock-ts",
+  "name": "@gh-action-lock-ts/gh-action-lock-ts",
   "version": "0.0.2",
   "description": "Read, verify, and generate GitHub Actions workflow dependency lockfiles (.github/workflows/actions.lock) in TypeScript",
   "license": "MIT",
@@ -54,7 +54,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Robosana/gh-action-lock-ts.git"
+    "url": "git+https://github.com/RichardoC/gh-action-lock-ts.git"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",
@@ -63,10 +63,11 @@
     "typescript": "^7.0.2"
   },
   "bugs": {
-    "url": "https://github.com/Robosana/gh-action-lock-ts/issues"
+    "url": "https://github.com/RichardoC/gh-action-lock-ts/issues"
   },
-  "homepage": "https://github.com/Robosana/gh-action-lock-ts#readme",
+  "homepage": "https://github.com/RichardoC/gh-action-lock-ts#readme",
   "publishConfig": {
-    "registry": "https://npm.pkg.github.com"
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
   }
 }
