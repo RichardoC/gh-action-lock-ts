@@ -1,0 +1,16 @@
+# Open version-update PRs for package manifests and workflow action references.
+# These are separate from actions.lock generation and the scheduled upstream-
+# reference drift checks in .github/workflows/ci.yml.
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
