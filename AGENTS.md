@@ -86,7 +86,16 @@ MODEL="<arch>:<org>/<model>" HARNESS="<harness name> <version>" \
     ./scripts/commit.sh "<message>"
 ```
 
+Every AI-assisted pull request MUST also repeat the exact `Model:` and
+`Harness:` lines as the final paragraph of its PR description. This applies to
+single-commit PRs too: GitHub's default squash-merge body is built from the PR
+description, so including both lines there carries them into the PR merge
+commit. Keep the PR description synchronized when amending or replacing the
+commit; do not substitute different values or wrap the trailer lines in code
+formatting.
+
 If the model or harness cannot be determined, use `Model: unknown` /
-`Harness: unknown` — omitting the trailer block entirely is never acceptable.
-The trailers are proper Git trailers (`git interpret-trailers` compatible);
-do not hand-type them into the body as free text.
+`Harness: unknown` — omitting either trailer from the commit or PR description
+is never acceptable. The commit trailers are proper Git trailers
+(`git interpret-trailers` compatible); do not hand-type them into the commit
+body as free text.
