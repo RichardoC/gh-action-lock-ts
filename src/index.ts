@@ -93,12 +93,20 @@ export {
 
 export {
   verifyLocalCoverage,
+  verifyLocalCoverageWithLocalActions,
   type VerifyLocalFinding,
   type VerifyLocalFindingKind,
   type VerifyLocalResult,
   type VerifyLocalSeverity,
   type WorkflowUses,
 } from "./verify-local.ts";
+
+export {
+  expandLocalCompositeUses,
+  type LocalActionYmlReader,
+  type LocalCompositeExpansionOptions,
+  type LocalCompositeExpansionResult,
+} from "./local-composites.ts";
 
 export {
   FetchGitHubClient,

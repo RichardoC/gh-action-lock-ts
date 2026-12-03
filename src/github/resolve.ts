@@ -1,7 +1,8 @@
 /**
  * The M2 lockfile generator: resolve every `uses:` in the given workflows
  * into a lockfile matching `gh actions-lock`'s dependency DAG
- * (direct pins per workflow, transitive closure in per-entry `uses:` lists).
+ * (direct + local-composite-expanded pins per workflow, remote-composite
+ * transitive closure in per-entry `uses:` lists).
  *
  * Ported from `github/gh-actions-lock` (MIT), primarily:
  *   - internal/resolve/discovery.go — ResolveAllRecursive: the BFS waves,
@@ -11,8 +12,8 @@
  *     cap, CompositeUses, and the missing-action.yml-is-a-leaf rule
  *     (`if yml == "" { continue }`).
  *   - internal/uses/uses.go — Classify: which `uses:` values lock (remote
- *     repository actions); which never reach a lockfile (`./…` local
- *     paths, `docker://` images, `${{ }}` expressions, bare `$/…`
+ *     repository actions); which never get their own lockfile entry (`./…`
+ *     local paths, `docker://` images, `${{ }}` expressions, bare `$/…`
  *     self-repository refs — inherently pinned against the running SHA);
  *     and which are backend errors that are never skipped (malformed refs,
  *     `$/…@ref` self-repository values, multiple `@`, a reusable workflow
@@ -29,8 +30,9 @@
  *     discovered tag, then branch, in its ref field (reverse_lookup.go
  *     ReverseLookup / DiscoverContaining) while the KEY keeps the SHA;
  *     per-entry `uses:` lists are the parent→children edges (self-edges
- *     dropped, sorted, deduped); each workflow's list holds ONLY the refs
- *     that appear in the workflow file itself. Maintainer note: the upstream
+ *     dropped, sorted, deduped); each workflow's list holds its direct refs
+ *     plus the remote actions reached through workspace-local composites
+ *     (required by the Actions runner). Maintainer note: the upstream
  *     READER doc comment (actions-lockfile File.Workflows) loosely says
  *     "flat, transitive list" — that disagrees with the writer and the
  *     upstream repository's own committed lockfile; trust the writer and
@@ -56,6 +58,10 @@
  *     cycle, emits a `cycle` ERROR finding, and drops the closing
  *     back-edge so the emitted text still parses through this library's
  *     own parse().
+ *   - Local composites: the core expands them through the injected
+ *     readLocalActionYml hook before root collection. Missing/unreadable
+ *     manifests are errors because the runner checks each caller's own pin
+ *     list and would reject an incomplete generated lockfile.
  *   - The depth cap: Go aborts the run with "composite action recursion
  *     exceeded max depth N" keeping partial results. resolveLockfile defaults
  *     to an EXPLICIT typed failure now: it throws MaxDepthExceededError
@@ -78,6 +84,7 @@ import { parseActionMeta } from "../action-meta.ts";
 import { MaxDepthExceededError } from "../errors.ts";
 
 import { GitHubClientError, type GitHubClient, type RepoIdentity } from "./client.ts";
+import { expandLocalCompositeUses, type LocalActionYmlReader } from "../local-composites.ts";
 
 /** What resolveLockfile does when the composite recursion cap trips. */
 export type MaxDepthPolicy = "error" | "finding";
@@ -120,6 +127,8 @@ export type ResolveLockfileFindingKind =
   | "invalid-self-repository-ref"
   /** `./…` use inside a remote composite: not followed (CompositeLocalPathError). */
   | "composite-local"
+  /** A workspace-local composite could not be read/expanded; writing would omit runner dependencies. */
+  | "local-action-unresolved"
   /** Escape hatch so consumers can match unknown kinds defensively. */
   | (string & {});
 
@@ -147,6 +156,8 @@ export interface ResolveLockfileFinding {
 
 /** The injected transport the generator needs: a GitHubClient plus action.yml access. */
 export interface LockfileResolver extends GitHubClient {
+  /** Read a workspace-local composite manifest for per-workflow expansion. */
+  readonly readLocalActionYml?: LocalActionYmlReader;
   /**
    * Fetch repo-root action.yml (or action.yaml) text at `ref` — the
    * resolver always passes the resolved COMMIT, never a moving ref
@@ -344,7 +355,17 @@ export async function resolveLockfile(
         );
   };
 
-  return resolveLockfileRun(workflows, resolver, {
+  // A local composite contributes its reachable remote actions to EACH
+  // caller's own pin list. This must happen before root collection and before
+  // any output is considered writable; unresolved local manifests are errors.
+  const expanded = await expandLocalCompositeUses(workflows, {
+    readLocalActionYml: resolver.readLocalActionYml,
+    maxDepth,
+    onMaxDepthExceeded: opts.onMaxDepthExceeded ?? "error",
+  });
+  findings.push(...expanded.findings);
+
+  return resolveLockfileRun(expanded.workflows, resolver, {
     maxDepth,
     maxDepthPolicy: opts.onMaxDepthExceeded ?? "error",
     concurrency,
@@ -405,7 +426,9 @@ async function resolveLockfileRun(
       // self-repository, multi-@; then parseActionRef / parseReusableWorkflowRef.
       const v = raw.trim();
       if (v === "") continue;
-      if (v.startsWith("./")) continue; // local paths never lock (LocalPaths)
+      // Local composites were expanded above. Any remaining ./ path is a
+      // local reusable workflow, which has no lockfile dependency entry.
+      if (v.startsWith("./")) continue;
       if (v.startsWith("docker://")) continue; // images are out of scope (uses.Image)
       if (v.includes("${")) continue; // run-time value; nothing can pin it — see module doc
       if (v.startsWith("$/")) {

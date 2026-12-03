@@ -83,6 +83,8 @@ The M2 generator port from `gh actions-lock`'s resolver pipeline
 - the caller supplies raw `uses:` strings per workflow (the core never
   parses YAML files), plus a `LockfileResolver` — `GitHubClient` plus
   `fetchActionYml`; `FetchGitHubClient` implements all of it on plain fetch.
+  Consumers with local composites also inject `readLocalActionYml(path,
+  workflowPath)` to read workspace manifests without giving the core fs access.
 - composite actions are walked transitively: `action.yml` fetched at each
   pinned COMMIT, parsed by `parseActionMeta` (size-capped), nested remote
   `uses:` become lock entries and per-entry `uses:` edges. Depth capped at
@@ -95,11 +97,16 @@ The M2 generator port from `gh actions-lock`'s resolver pipeline
   `onMaxDepthExceeded: "finding"`: the trip then emits a
   `max-depth-exceeded` finding AND `process.emitWarning` with
   `code "GH_ACTION_LOCK_MAX_DEPTH_EXCEEDED" — the old dual warning.
-- workflow lists stay DIRECT-ONLY (state.go's writer semantics — the
-  upstream reader doc comment says "transitive"; trust the writer and the
-  producer's own committed lockfile). Reusable workflow calls are pinned at
-  `OWNER/REPO@REF` — a deliberate, documented divergence from upstream
-  issue #179 so generated files pass `verifyLocalCoverage`.
+- workflow lists contain each workflow's direct pins **plus every remote
+  action reachable through its local `./` composites**. Local manifests are
+  read recursively from the workspace root, with cycle detection and the same
+  depth cap. A missing manifest/reader is a `local-action-unresolved` ERROR,
+  never silently emitting an incomplete lock; checkout-prefix paths that cannot be
+  resolved receive an explicit diagnostic. Remote-composite descendants stay
+  in per-entry `uses:` DAG edges rather than being copied into workflow lists.
+  Reusable workflow calls are pinned at `OWNER/REPO@REF` — a deliberate,
+  documented divergence from upstream issue #179 so generated files pass
+  `verifyLocalCoverage`.
 - deterministic findings array (ordered by workflowPath, pinKey, kind) and
   a byte-deterministic `text` (the header-on `serialize` output), stable
   regardless of request interleaving (bounded concurrency, default 5).
@@ -115,8 +122,14 @@ workflow's raw `uses:` strings; the checker enforces, per the Go pipeline:
 - `sha-as-ref` entries, `ref-changed` mismatches, stale pins no use names,
   untracked workflows, and own-SHA entries with the CLI's exact remediation
   strings;
-- `./local` actions → warnings; `docker://` and `${{ … }}` expressions are
-  ignored.
+- without a local-manifest reader, `./local` actions → warnings; `docker://`
+  and `${{ … }}` expressions are ignored.
+
+Use **`await verifyLocalCoverageWithLocalActions(lockfile, workflows,
+{ readLocalActionYml, maxDepth })`** when local manifests are available. It
+expands the same per-workflow local graph as generation: an omitted reachable
+pin is a `not-pinned` error, while missing/invalid local manifests fail with
+an actionable local-action finding instead of passing coverage silently.
 
 ## Verify (online). `verifyPins(lockfile, client)`
 
@@ -146,7 +159,7 @@ rollback detection are planned follow-ups.
 | `parse`, `parseWithPolicy`, `serialize`, constants | **Stable.** Futures follow `github/actions-lockfile` v0.0.3 exactly (byte-parity fixtures pin them) |
 | `verifyLocalCoverage` | Stable, matching `gh actions-lock --verify-local` |
 | `verifyPins`, `FetchGitHubClient` | Stable APIs; finding vocabulary may gain kinds (additive) as runner-parity lands. `FetchGitHubClient` requires Node ≥18's global `fetch` — Node-only, not for edge/Workers runtimes |
-| `resolveLockfile`, `parseActionMeta` | Experimental until the resolver is field-worn; output already byte-parity with the CLI on the producer's own repository |
+| `resolveLockfile`, `parseActionMeta`, `expandLocalCompositeUses`, `verifyLocalCoverageWithLocalActions` | Experimental until the resolver is field-worn; output already byte-parity with the CLI on the producer's own repository |
 | Error classes | `LockfileParseError` (reader), `LockfileSerializeError` (writer; extends the shape so `isLockfileError` guards both) — codes are append-only |
 
 - Semver: 0.x until GitHub's lockfile format leaves preview; breaking reader

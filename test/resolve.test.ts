@@ -1,8 +1,9 @@
 /**
  * Offline tests for resolveLockfile (the M2 lockfile generator) against a
  * fully mocked LockfileResolver. Ports the behaviors locked in with the
- * supervisor: workflows lists are DIRECT-ONLY (state.go Set + the upstream
- * fixture), remote reusable workflow uses pin at OWNER/REPO@REF (divergence
+ * supervisor: remote-composite descendants stay in DAG edges, local-composite
+ * dependencies expand into each caller's workflow list, and remote reusable
+ * workflow uses pin at OWNER/REPO@REF (divergence
  * from gh-actions-lock #179 required by the verifyLocalCoverage contract),
  * The depth cap: the default policy THROWS the typed MaxDepthExceededError
  * (explicit failure), and the "finding" policy downgrades to the Go-style
@@ -20,6 +21,7 @@ import {
   parse,
   resolveLockfile,
   verifyLocalCoverage,
+  verifyLocalCoverageWithLocalActions,
   type GitHubClient,
   type LockfileResolver,
   type RepoIdentity,
@@ -176,7 +178,7 @@ test("transitive DAG: text re-parses clean through parse() (detectUsesCycle safe
   assert.equal(parsed.dependencies.get("octo/comp@v1")!.commit, `sha1-${A_SHA}`);
 });
 
-test("workflows lists are DIRECT-ONLY: transitive deps appear in no workflow list (state.go Set)", async () => {
+test("remote-composite descendants stay in DAG edges, not workflow lists", async () => {
   const r = await resolveLockfile(
     [wf(".github/workflows/ci.yml", ["octo/comp@v1", "actions/leaf@v5"])],
     dagResolver(),
@@ -554,7 +556,9 @@ test("workflow-level classification: local/docker/expression skipped; malformed 
       "just-an-action-name",
       "a/b/c@d@e",
     ])],
-    new MockResolver({ refs: {}, repos: {}, manifests: {} }),
+    Object.assign(new MockResolver({ refs: {}, repos: {}, manifests: {} }), {
+      readLocalActionYml: async () => "runs:\n  using: node20\n",
+    }),
   );
   const byKind = r.findings.map((f) => [f.kind, f.message]);
   // Findings are sorted by (workflowPath, pinKey, kind); the two invalid-uses
@@ -619,4 +623,138 @@ test("workflows with no lockable uses record empty lists; repeated paths merge",
     new MockResolver({ refs: {}, repos: {}, manifests: {} }),
   );
   assert.deepEqual(r.lockfile.workflows.get("a.yml"), []);
+});
+
+test("local composite dependencies are added to EACH caller's own workflow pin list", async () => {
+  const checkout = `actions/checkout@${A_SHA}`;
+  const setupBun = `oven-sh/setup-bun@${B_SHA}`;
+  const localUses = wf(".github/workflows/ci.yml", [checkout, "./.github/actions/setup-deps"]);
+  const directUses = wf(".github/workflows/other.yml", [setupBun]);
+  const localManifest =
+    "name: setup-deps\nruns:\n  using: composite\n  steps:\n" +
+    `    - uses: ${setupBun}\n`;
+  const readLocalActionYml = async (path: string, workflowPath: string): Promise<string | undefined> => {
+    assert.equal(path, ".github/actions/setup-deps");
+    assert.equal(workflowPath, ".github/workflows/ci.yml");
+    return localManifest;
+  };
+  const resolver = Object.assign(new MockResolver({
+    refs: { [checkout]: A_SHA, [setupBun]: B_SHA },
+    repos: {
+      "actions/checkout": { ownerId: 1, repoId: 2 },
+      "oven-sh/setup-bun": { ownerId: 3, repoId: 4 },
+    },
+    tags: { [checkout]: "v5.0.0", [setupBun]: "v2.2.0" },
+  }), { readLocalActionYml });
+
+  const r = await resolveLockfile([localUses, directUses], resolver);
+  assert.equal(r.ok, true, JSON.stringify(r.findings));
+  assert.deepEqual(
+    r.lockfile.workflows.get(".github/workflows/ci.yml"),
+    [checkout, setupBun],
+    "the local-composite caller includes the transitive pin even though another workflow uses it directly",
+  );
+  assert.deepEqual(r.lockfile.workflows.get(".github/workflows/other.yml"), [setupBun]);
+  assert.equal(r.lockfile.dependencies.get(setupBun)?.ref, "v2.2.0");
+  assert.equal(r.lockfile.dependencies.get(setupBun)?.commit, `sha1-${B_SHA}`);
+
+  const verified = await verifyLocalCoverageWithLocalActions(
+    parse(r.text),
+    [localUses, directUses],
+    { readLocalActionYml },
+  );
+  assert.equal(verified.ok, true, JSON.stringify(verified.findings));
+});
+
+test("expanded local coverage catches a pin omitted from the local-composite caller", async () => {
+  const checkout = `actions/checkout@${A_SHA}`;
+  const setupBun = `oven-sh/setup-bun@${B_SHA}`;
+  const resolver = new MockResolver({
+    refs: { [checkout]: A_SHA },
+    repos: { "actions/checkout": { ownerId: 1, repoId: 2 } },
+    tags: { [checkout]: "v5.0.0" },
+  });
+  const generated = await resolveLockfile(
+    [wf(".github/workflows/ci.yml", [checkout])],
+    resolver,
+  );
+  const result = await verifyLocalCoverageWithLocalActions(
+    generated.lockfile,
+    [wf(".github/workflows/ci.yml", [checkout, "./.github/actions/setup-deps"])],
+    {
+      readLocalActionYml: async () =>
+        `runs:\n  using: composite\n  steps:\n    - uses: ${setupBun}\n`,
+    },
+  );
+  assert.equal(result.ok, false);
+  const missing = result.findings.find((finding) =>
+    finding.kind === "not-pinned" && finding.message.includes("oven-sh/setup-bun"),
+  );
+  assert.ok(missing, JSON.stringify(result.findings));
+  assert.equal(missing.severity, "error");
+});
+
+test("nested local composites recurse from workspace root and local cycles close with a warning", async () => {
+  const manifests: Record<string, string> = {
+    ".github/actions/outer":
+      "runs:\n  using: composite\n  steps:\n    - uses: ./nested/inner\n    - uses: ./.github/actions/outer\n",
+    "nested/inner":
+      "runs:\n  using: composite\n  steps:\n    - uses: actions/leaf@v5\n",
+  };
+  const reads: string[] = [];
+  const resolver = Object.assign(new MockResolver({
+    refs: { "actions/leaf@v5": C_SHA },
+    repos: { "actions/leaf": { ownerId: 21, repoId: 22 } },
+  }), {
+    readLocalActionYml: async (path: string) => {
+      reads.push(path);
+      return manifests[path];
+    },
+  });
+  const r = await resolveLockfile(
+    [wf("ci.yml", ["./.github/actions/outer"])],
+    resolver,
+  );
+  assert.equal(r.ok, true, JSON.stringify(r.findings));
+  assert.deepEqual(reads, [".github/actions/outer", "nested/inner"]);
+  assert.deepEqual(r.lockfile.workflows.get("ci.yml"), ["actions/leaf@v5"]);
+  assert.equal(r.findings.length, 1);
+  assert.equal(r.findings[0]?.kind, "cycle");
+  assert.match(r.findings[0]?.message ?? "", /local composite action cycle/);
+});
+
+test("nested local composites honor MaxDepthExceededError rather than emitting partial coverage", async () => {
+  const resolver = Object.assign(new MockResolver({}), {
+    readLocalActionYml: async (path: string) =>
+      path === "a"
+        ? "runs:\n  using: composite\n  steps:\n    - uses: ./b\n"
+        : "runs:\n  using: composite\n  steps:\n    - uses: actions/leaf@v5\n",
+  });
+  await assert.rejects(
+    resolveLockfile([wf("ci.yml", ["./a"])], resolver, { maxDepth: 1 }),
+    (error: unknown) => {
+      assert.ok(isMaxDepthExceededError(error));
+      assert.equal(error.maxDepth, 1);
+      assert.deepEqual(error.frontierPins, ["./b"]);
+      return true;
+    },
+  );
+});
+
+test("a local action without a reader or manifest is an explicit generation error", async () => {
+  const withoutReader = await resolveLockfile(
+    [wf("ci.yml", ["./local"])],
+    new MockResolver({}),
+  );
+  assert.equal(withoutReader.ok, false);
+  assert.equal(withoutReader.findings[0]?.kind, "local-action-unresolved");
+  assert.match(withoutReader.findings[0]?.message ?? "", /no readLocalActionYml hook/);
+
+  const checkoutPrefix = await resolveLockfile(
+    [wf("ci.yml", ["./tooling/.github/actions/foo"])],
+    Object.assign(new MockResolver({}), { readLocalActionYml: async () => undefined }),
+  );
+  assert.equal(checkoutPrefix.ok, false);
+  assert.equal(checkoutPrefix.findings[0]?.kind, "local-action-unresolved");
+  assert.match(checkoutPrefix.findings[0]?.remediation ?? "", /actions\/checkout with\.path prefix/);
 });

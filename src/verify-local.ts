@@ -29,6 +29,10 @@ import type { Lockfile } from "./lockfile.ts";
 import { indexKey, isFullSha, parsePin, shortSha } from "./pin.ts";
 import { canonicalRef } from "./serialize.ts";
 import { actionRefFullName, parseActionRef, parseReusableWorkflowRef } from "./uses.ts";
+import {
+  expandLocalCompositeUses,
+  type LocalCompositeExpansionOptions,
+} from "./local-composites.ts";
 
 /** Machine-readable finding kinds, mirroring checks.Category values. */
 export type VerifyLocalFindingKind =
@@ -491,4 +495,35 @@ export function verifyLocalCoverage(
 
   const ok = findings.every((f) => f.severity !== "error");
   return { ok, findings };
+}
+
+/**
+ * Coverage verification with workspace-local composite visibility. The
+ * injected reader is the same one used by resolveLockfile: remote actions
+ * reachable through local composites are checked against EACH caller's own
+ * workflow list. Missing local manifests and unreadable paths are errors;
+ * an absent remote pin becomes the ordinary not-pinned error.
+ */
+export async function verifyLocalCoverageWithLocalActions(
+  lockfile: Lockfile,
+  workflows: readonly WorkflowUses[],
+  options: LocalCompositeExpansionOptions = {},
+): Promise<VerifyLocalResult> {
+  const expanded = await expandLocalCompositeUses(workflows, options);
+  const expansionFindings: VerifyLocalFinding[] = expanded.findings.map((finding) => ({
+    kind:
+      finding.kind === "invalid-self-repository-ref"
+        ? "invalid-self-repository-ref"
+        : finding.kind === "invalid-uses"
+          ? "invalid-workflow"
+          : "local-action",
+    severity: finding.severity,
+    workflowPath: finding.workflowPath,
+    pinKey: finding.pinKey,
+    message: finding.message,
+    remediation: finding.remediation,
+  }));
+  const coverage = verifyLocalCoverage(lockfile, expanded.workflows);
+  const findings = [...expansionFindings, ...coverage.findings];
+  return { findings, ok: findings.every((finding) => finding.severity !== "error") };
 }
