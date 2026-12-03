@@ -1,6 +1,6 @@
 {
   "name": "@gh-action-lock-ts/gh-action-lock-ts",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Read, verify, and generate GitHub Actions workflow dependency lockfiles (.github/workflows/actions.lock) in TypeScript",
   "license": "MIT",
   "type": "module",
