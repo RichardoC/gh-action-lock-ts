@@ -170,7 +170,12 @@ rollback detection are planned follow-ups.
 - The lockfile format itself is in GitHub public preview; the upstream
   tripwire (`npm run check:upstream` in CI, plus digest-pinned reference
   sources in every test run) flags when GitHub's format moves so this
-  library can track it deliberately.
+  library can track it deliberately. Upstream movement is classified
+  against a per-repo ignore list (`ignorePaths` in
+  `research/go/UPSTREAM-PINNED.json`): changes to files the library ports
+  semantics from fail the check, while routine churn (docs, CI workflows,
+  release tooling, transport plumbing) only downgrades to a warning until
+  the pinned head is conveniently advanced.
 
 ## Upstream sources
 
