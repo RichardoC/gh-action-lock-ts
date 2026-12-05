@@ -50,7 +50,8 @@ jobs:
             exit 1
           fi
       - run: npm ci
-      - run: npm run check
-      # prepublishOnly also runs here (check + check:pack: build, publint,
-      # attw, dual-format smoke) - the publish gate is fully self-contained.
+      # prepublishOnly (npm publish's own hook) re-runs check + check:pack
+      # (build, publint, attw, dual-format smoke) — the publish gate is fully
+      # self-contained, so this workflow does not duplicate it above. Halves
+      # the flake exposure of a release run.
       - run: npm publish --provenance --access public

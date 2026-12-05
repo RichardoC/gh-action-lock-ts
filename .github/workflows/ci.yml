@@ -3,12 +3,23 @@ name: CI
 on:
   push:
     branches: [main]
+    # Docs-only pushes skip the matrix: nothing they change is executed.
+    # (pull_request deliberately has no path filter — if branch protection
+    # ever marks these checks required, a skipped run would stall docs-only
+    # PRs on a permanent "Expected" status.)
+    paths-ignore:
+      - "**.md"
+      - "LICENSE"
   pull_request:
   schedule:
     - cron: "0 6 * * *"
 
 jobs:
   test:
+    # Nightly runs exist for the upstream-drift tripwire only (below);
+    # re-running the full matrix on an unchanged tree every night buys
+    # nothing but a red banner with no PR to attach it to.
+    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:
@@ -25,6 +36,8 @@ jobs:
         if: matrix.node == '26'
 
   package:
+    # Nightly runs exist for the upstream-drift tripwire only.
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
