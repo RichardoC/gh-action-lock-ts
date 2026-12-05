@@ -2,12 +2,63 @@
   "actions-lockfile": {
     "repo": "github/actions-lockfile",
     "branch": "main",
-    "head": "54969dc7fee8b1e0e22b06bd4b591c44232f831c"
+    "head": "54969dc7fee8b1e0e22b06bd4b591c44232f831c",
+    "ignorePaths": [
+      ".gitignore",
+      ".github/",
+      "CODEOWNERS",
+      "CODE_OF_CONDUCT.md",
+      "CONTRIBUTING.md",
+      "go/go.mod",
+      "go/go.sum",
+      "LICENSE",
+      "Makefile",
+      "README.md",
+      "RELEASING.md",
+      "script/",
+      "SECURITY.md",
+      "SUPPORT.md"
+    ]
   },
   "gh-actions-lock": {
     "repo": "github/gh-actions-lock",
     "branch": "main",
-    "head": "51e225430bcfc2a0fd314efe2c24072dcf57f24e"
+    "head": "0f2448c295a1595a53f7a1c341e28099bbddf69f",
+    "ignorePaths": [
+      ".editorconfig",
+      ".gitattributes",
+      ".github/",
+      ".gitignore",
+      "AGENTS.md",
+      "CODEOWNERS",
+      "CODE_OF_CONDUCT.md",
+      "CONTRIBUTING.md",
+      "docs/",
+      "go.mod",
+      "go.sum",
+      "LICENSE",
+      "Makefile",
+      "README.md",
+      "RELEASING.md",
+      "script/",
+      "skills/",
+      "test/",
+      "verify/",
+      "internal/ghapi/client.go",
+      "internal/ghapi/client_test.go",
+      "internal/ghapi/hosts.go",
+      "internal/ghapi/hosts_test.go",
+      "internal/ghapi/httpmock/",
+      "internal/ghapi/publicauth.go",
+      "internal/ghapi/publicauth_test.go",
+      "internal/ghapi/retry.go",
+      "internal/ghapi/retry_test.go",
+      "internal/ghapi/unixsocket_test.go",
+      "internal/pinpool/",
+      "internal/profile/",
+      "internal/syncmap/",
+      "internal/ui/"
+    ]
   },
-  "fetchedAt": "2026-11-28T09:03:32+00:00"
+  "fetchedAt": "2026-12-04T15:15:46+00:00"
 }
